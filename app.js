@@ -252,8 +252,7 @@ function renderNav() {
   const link = (href, label) => `<a href="${href}" class="${r.startsWith(href) ? "active" : ""}">${label}</a>`;
   let html = "";
   if (me && me.profile.status === "approved") {
-    const picked = compareList().length;
-    html += link("#/projects", "Projects") + link("#/vs", `${T("项目对比", "Compare")}${picked ? ` (${picked})` : ""}`) + link("#/map", T("地段地图", "Map")) + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
+    html += link("#/projects", "Projects") + link("#/map", T("地段地图", "Map")) + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
     if (isAdmin()) html += link("#/admin/upload", "上传资料") + link("#/admin/users", "Agents") + (SHOW_COMPARE ? link("#/admin/comparables", "成交记录") : "");
     html += link("#/me", T("我的资料", "My profile")) + `<a href="#/logout">${T("登出", "Log out")}</a>`;
   } else if (me) {
@@ -388,7 +387,6 @@ const routes = [
   [/^#\/projects$/, viewProjects, "approved"],
   [/^#\/p\/([^/?]+)$/, viewProject, "approved"],
   [/^#\/proposal\/([^/?]+)$/, viewProposal, "approved"],
-  [/^#\/vs$/, viewVersus, "approved"],
   [/^#\/map$/, viewLotMap, "approved"],
   ...(SHOW_COMPARE ? [[/^#\/compare(?:\/([^/?]+))?$/, viewCompare, "approved"]] : []),
   [/^#\/admin\/upload$/, viewUpload, "admin"],
@@ -541,9 +539,20 @@ window.addEventListener("resize", fitListing);
 const pinIcon = (hl, approx) => L.divIcon({ className: "", html: `<div class="pin${hl ? " hl" : ""}${approx ? " approx" : ""}"></div>`,
   iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28] });
 
+// Projects page filters (Aden, 18/12/2026): property type, and the client's budget (a project matches if any unit price falls in it)
+const PTYPES = {
+  link: ["排屋工厂 Link / Terrace", "Link / Terrace factory", /link|terrace|teres/i],
+  semid: ["半独立工厂 Semi-D", "Semi-D factory", /semi[- ]?d|cluster/i],
+  detached: ["独立工厂 Detached", "Detached factory", /(^|[^-i])detached|bungalow|banglo/i],
+  land: ["工业地 Land", "Industrial land", /industrial land|vacant land|\bland only|land for sale|工业地/i],
+  shop: ["店铺 Shoplot / Shop Office", "Shoplot / Shop office", /shop|commercial lot|kedai|店/i],
+};
+const PRICES = [[0, 1e6], [1e6, 2e6], [2e6, 3e6], [3e6, 4e6], [4e6, 5e6], [5e6, Infinity]];
+const priceLabel = (lo, hi) => !lo ? T("RM 100 万以下", "Below RM 1 mil") : hi === Infinity ? T(`RM ${lo / 1e4} 万以上`, `RM ${lo / 1e6} mil and above`)
+  : T(`RM ${lo / 1e4} – ${hi / 1e4} 万`, `RM ${lo / 1e6} – ${hi / 1e6} mil`);
 async function viewProjects() {
   const [res, ph] = await Promise.all([
-    sb.from("projects").select("id, slug, name, area, category, tenure, developer, status, lat, lng, geo_approx, info_md, info_md_en, unit_types(spa_price, nett_price, land_sf, bu_sf)").order("updated_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }),
+    sb.from("projects").select("id, slug, name, area, category, tenure, developer, status, lat, lng, geo_approx, info_md, info_md_en, unit_types(name, spa_price, nett_price, land_sf, bu_sf)").order("updated_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }),
     sb.from("files").select("project_id, storage_path").eq("doc_type", PHOTO).not("storage_path", "is", null).order("sort_order").order("id"),
   ]);
   check(res, "读取 projects ");
@@ -555,17 +564,17 @@ async function viewProjects() {
   // Projects agents can still sell come first; on hold, then sold out, go to the bottom.
   const LAST = { on_hold: 1, sold_out: 2 };
   projects.sort((a, b) => (LAST[a.status] || 0) - (LAST[b.status] || 0));
-  const areas = [...new Set(projects.map(p => p.area).filter(Boolean))].sort();
-  const cats = [...new Set(projects.map(p => p.category).filter(Boolean))].sort();
+  // Type: many projects have no category, so also read the name, unit names and the start of the info
+  projects.forEach(p => { const t = [p.category, p.name, ...p.unit_types.map(u => u.name), String(p.info_md_en || p.info_md || "").slice(0, 600)].join(" | ");
+    p.types = Object.keys(PTYPES).filter(k => PTYPES[k][2].test(t));
+    p.prices = p.unit_types.map(u => +(u.nett_price || u.spa_price)).filter(Boolean); });
   let saved = {};
   try { saved = JSON.parse(sessionStorage.getItem("omr_filters") || "{}"); } catch {}
-  const opts = (list, cur) => list.map(a => `<option ${a === cur ? "selected" : ""}>${e(a)}</option>`).join("");
   document.body.classList.add("wide");
   render(`<div class="list-bar">
       <input id="q" placeholder="${T("搜索名字、地区、发展商、类型…", "Search name, area, developer, type…")}" value="${e(saved.q || "")}">
-      <select id="area"><option value="">${T("全部地区", "All areas")}</option>${opts(areas, saved.area)}</select>
-      ${cats.length ? `<select id="cat"><option value="">${T("全部类型", "All types")}</option>${opts(cats, saved.cat)}</select>` : ""}
-      <select id="status"><option value="">${T("全部状态", "All statuses")}</option>${Object.entries(STATUS_LABEL).map(([k, v]) => `<option value="${k}" ${k === saved.status ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <select id="cat"><option value="">${T("全部类型", "All types")}</option>${Object.entries(PTYPES).map(([k, [zh, en]]) => `<option value="${k}" ${k === saved.cat ? "selected" : ""}>${T(zh, en)}</option>`).join("")}</select>
+      <select id="price"><option value="">${T("全部价钱", "Any price")}</option>${PRICES.map(([lo, hi], i) => `<option value="${i}" ${String(i) === saved.price ? "selected" : ""}>${priceLabel(lo, hi)}</option>`).join("")}</select>
       ${isAdmin() ? `<a class="btn ghost" href="#/admin/new">+ 新增 project</a>` : ""}
     </div>
     <div class="listing">
@@ -598,11 +607,12 @@ async function viewProjects() {
   fitAll();
 
   const draw = () => {
-    const q = $("#q").value.trim().toLowerCase(), area = $("#area").value, cat = $("#cat")?.value || "", status = $("#status").value;
+    const q = $("#q").value.trim().toLowerCase(), cat = $("#cat").value, price = $("#price").value;
     const inview = $("#inview").checked;
-    try { sessionStorage.setItem("omr_filters", JSON.stringify({ q, area, cat, status, inview })); } catch {}
+    try { sessionStorage.setItem("omr_filters", JSON.stringify({ q, cat, price, inview })); } catch {}
+    const [lo, hi] = price ? PRICES[price] : [];
     const matches = projects.filter(p => (!q || [p.name, p.area, p.category, p.developer].join(" ").toLowerCase().includes(q))
-      && (!area || p.area === area) && (!cat || p.category === cat) && (!status || p.status === status));
+      && (!cat || p.types.includes(cat)) && (!price || p.prices.some(v => v >= lo && v < hi)));
     if (cluster) {
       cluster.clearLayers();
       matches.forEach(p => markers[p.id] && cluster.addLayer(markers[p.id]));
@@ -622,15 +632,7 @@ async function viewProjects() {
           <div class="price-row"><div class="price">${p.from_price ? T(`<small>由</small> ${rm(p.from_price)} <small>起</small>`, `<small>From</small> ${rm(p.from_price)}`) : `<small>${T("价格待更新", "Price to be updated")}</small>`}</div></div>
           ${p.land_range || p.bu_range ? `<div class="sizes">${p.bu_range ? `<span>${T("建筑", "Built-up")} <b>${p.bu_range}</b> sf</span>` : ""}${p.land_range ? `<span>${T("土地", "Land")} <b>${p.land_range}</b> sf</span>` : ""}</div>` : ""}
           ${p.specs.power || p.specs.load ? `<div class="specline">${p.specs.power ? `<span>⚡ <b>${e(p.specs.power)}</b></span>` : ""}${p.specs.load ? `<span>🏋 <b>${e(loadLabel(p.specs))}</b></span>` : ""}</div>` : ""}
-          <button type="button" class="cmp-btn ${compareList().includes(p.slug) ? "on" : ""}" data-cmp="${e(p.slug)}">${compareLabel(compareList().includes(p.slug))}</button>
         </div></a>`).join("") || `<p class="muted">${T("找不到符合的 project。", "No matching projects. ")}${bounds ? T("试试把地图拉远，或取消「只显示地图范围内」。", "Try zooming the map out, or untick “Only show projects in map area”.") : ""}</p>`;
-    document.querySelectorAll("[data-cmp]").forEach(b => b.onclick = ev => {
-      ev.preventDefault();
-      if (!toggleCompare(b.dataset.cmp)) { alertFull(); return; }
-      const on = compareList().includes(b.dataset.cmp);
-      b.classList.toggle("on", on);
-      b.textContent = compareLabel(on);
-    });
     document.querySelectorAll(".lcard").forEach(c => {
       const p = byId[c.dataset.id], m = markers[p.id];
       if (!m) return;
@@ -638,7 +640,7 @@ async function viewProjects() {
       c.onmouseleave = () => { m.setIcon(pinIcon(false, p.geo_approx)); m.setZIndexOffset(0); };
     });
   };
-  ["q", "area", "cat", "status", "inview"].forEach(id => $("#" + id)?.addEventListener("input", draw));
+  ["q", "cat", "price", "inview"].forEach(id => $("#" + id)?.addEventListener("input", draw));
   if (listMap) listMap.on("moveend", () => { if ($("#inview")?.checked) draw(); });
   let mapShown = innerWidth > 900;
   $("#toggle").onclick = () => {
