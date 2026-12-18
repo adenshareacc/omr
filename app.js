@@ -600,6 +600,22 @@ const PTYPES = {
   land: ["工业地 Land", "Industrial land", /industrial land|vacant land|\bland only|land for sale|工业地/i],
   shop: ["店铺 Shoplot / Shop Office", "Shoplot / Shop office", /shop|commercial lot|kedai|店/i],
 };
+// Area filter: nearby places grouped under the main city they belong to (first match wins; anything new shows under its own name)
+const AREAS = [
+  ["Klang", /klang|meru|kapar|bbr|bukit raja|bukit tinggi/i],
+  ["Shah Alam", /shah alam|elmina|puncak alam|kemuning|kundang/i],
+  ["Banting", /banting|jenjarom|panglima garang/i],
+  ["Petaling Jaya", /\bpj\b|petaling jaya|damansara/i],
+  ["Sungai Buloh", /sungai buloh|coalfields/i],
+  ["Subang Jaya", /subang|puchong/i],
+  ["Kajang", /kajang|cheras|balakong|serdang/i],
+  ["Rawang", /rawang|serendah/i],
+  ["Sepang", /sepang/i],
+  ["Seremban", /seremban|nilai/i],
+  ["Port Dickson", /port dickson/i],
+  ["Tanjung Malim", /tanjung malim/i],
+];
+const areaGroup = a => AREAS.find(x => x[1].test(a || ""))?.[0] || a || "";
 const PRICES = [[0, 1e6], [1e6, 2e6], [2e6, 3e6], [3e6, 4e6], [4e6, 5e6], [5e6, Infinity]];
 const priceLabel = (lo, hi) => !lo ? T("RM 100 万以下", "Below RM 1 mil") : hi === Infinity ? T(`RM ${lo / 1e4} 万以上`, `RM ${lo / 1e6} mil and above`)
   : T(`RM ${lo / 1e4} – ${hi / 1e4} 万`, `RM ${lo / 1e6} – ${hi / 1e6} mil`);
@@ -620,12 +636,14 @@ async function viewProjects() {
   // Type: many projects have no category, so also read the name, unit names and the start of the info
   projects.forEach(p => { const t = [p.category, p.name, ...p.unit_types.map(u => u.name), String(p.info_md_en || p.info_md || "").slice(0, 600)].join(" | ");
     p.types = Object.keys(PTYPES).filter(k => PTYPES[k][2].test(t));
-    p.prices = p.unit_types.map(u => +(u.nett_price || u.spa_price)).filter(Boolean); });
+    p.prices = p.unit_types.map(u => +(u.nett_price || u.spa_price)).filter(Boolean); p.town = areaGroup(p.area); });
+  const towns = [...new Set(AREAS.map(g => g[0]).concat(projects.map(p => p.town)))].filter(t => t && projects.some(p => p.town === t));
   let saved = {};
   try { saved = JSON.parse(sessionStorage.getItem("omr_filters") || "{}"); } catch {}
   document.body.classList.add("wide");
   render(`<div class="list-bar">
       <input id="q" placeholder="${T("搜索名字、地区、发展商、类型…", "Search name, area, developer, type…")}" value="${e(saved.q || "")}">
+      <select id="area"><option value="">${T("全部地区", "All areas")}</option>${towns.map(t => `<option ${t === saved.area ? "selected" : ""}>${e(t)}</option>`).join("")}</select>
       <select id="cat"><option value="">${T("全部类型", "All types")}</option>${Object.entries(PTYPES).map(([k, [zh, en]]) => `<option value="${k}" ${k === saved.cat ? "selected" : ""}>${T(zh, en)}</option>`).join("")}</select>
       <select id="price"><option value="">${T("全部价钱", "Any price")}</option>${PRICES.map(([lo, hi], i) => `<option value="${i}" ${String(i) === saved.price ? "selected" : ""}>${priceLabel(lo, hi)}</option>`).join("")}</select>
       ${isAdmin() ? `<a class="btn ghost" href="#/admin/new">+ 新增 project</a>` : ""}
@@ -660,12 +678,12 @@ async function viewProjects() {
   fitAll();
 
   const draw = () => {
-    const q = $("#q").value.trim().toLowerCase(), cat = $("#cat").value, price = $("#price").value;
+    const q = $("#q").value.trim().toLowerCase(), area = $("#area").value, cat = $("#cat").value, price = $("#price").value;
     const inview = $("#inview").checked;
-    try { sessionStorage.setItem("omr_filters", JSON.stringify({ q, cat, price, inview })); } catch {}
+    try { sessionStorage.setItem("omr_filters", JSON.stringify({ q, area, cat, price, inview })); } catch {}
     const [lo, hi] = price ? PRICES[price] : [];
     const matches = projects.filter(p => (!q || [p.name, p.area, p.category, p.developer].join(" ").toLowerCase().includes(q))
-      && (!cat || p.types.includes(cat)) && (!price || p.prices.some(v => v >= lo && v < hi)));
+      && (!area || p.town === area) && (!cat || p.types.includes(cat)) && (!price || p.prices.some(v => v >= lo && v < hi)));
     if (cluster) {
       cluster.clearLayers();
       matches.forEach(p => markers[p.id] && cluster.addLayer(markers[p.id]));
@@ -693,7 +711,7 @@ async function viewProjects() {
       c.onmouseleave = () => { m.setIcon(pinIcon(false, p.geo_approx)); m.setZIndexOffset(0); };
     });
   };
-  ["q", "cat", "price", "inview"].forEach(id => $("#" + id)?.addEventListener("input", draw));
+  ["q", "area", "cat", "price", "inview"].forEach(id => $("#" + id)?.addEventListener("input", draw));
   if (listMap) listMap.on("moveend", () => { if ($("#inview")?.checked) draw(); });
   let mapShown = innerWidth > 900;
   $("#toggle").onclick = () => {
