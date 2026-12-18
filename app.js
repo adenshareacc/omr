@@ -383,13 +383,14 @@ async function lotSearch(text, map) {
   if (!dae) throw new Error("district");
   const [rows, names] = await Promise.all([
     mlGet(`${host}/data/select/ekadas/CSRS.NDCDBLOT:MUKIM,SEKSYEN,LOT,GEOLOC?$geometryFormat=geojson&&NEGERI='${st}'&&DAERAH='${dae}'&&LOT='${n}'`).then(j => j["CSRS.NDCDBLOT"] || []),
-    mlGet(`${host}/data/select/ekadas/CSRS.T_MUKIM:KODMUKIM,KETERANGAN?KODNEGERI='${st}'&&KODDAERAH='${dae}'`).then(j => Object.fromEntries((j["CSRS.T_MUKIM"] || []).map(m => [m.KODMUKIM, m.KETERANGAN]))).catch(() => ({})) ]);
+    // this column order on purpose: JUPEM's cache serves the other order as a body browsers can't decode
+    mlGet(`${host}/data/select/ekadas/CSRS.T_MUKIM:KETERANGAN,KODMUKIM?KODNEGERI='${st}'&&KODDAERAH='${dae}'`).then(j => Object.fromEntries((j["CSRS.T_MUKIM"] || []).map(m => [m.KODMUKIM, m.KETERANGAN]))).catch(() => ({})) ]);
   return rows.map(r => {
     const g = r.GEOLOC?.GeoJSON, ring = g ? (g.type === "Polygon" ? g.coordinates[0] : g.coordinates[0][0]) : [];
     const pts = ring.map(p => proj4(def, "EPSG:4326", p));
     const [lo, la] = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length], [0, 0]);
     return { label: `Lot ${r.LOT} · Mukim ${names[r.MUKIM] || r.MUKIM}${r.SEKSYEN && r.SEKSYEN !== "000" ? ` · Seksyen ${r.SEKSYEN}` : ""}`, lat: la, lng: lo };
-  }).filter(r => r.lat);
+  }).filter(r => r.lat).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 // Map page (Aden, 18/12/2026): a big satellite map; click anywhere → lot + zoning popup
