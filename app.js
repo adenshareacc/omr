@@ -265,6 +265,98 @@ function renderNav() {
   $("#nav").innerHTML = html;
 }
 
+// ---------- 地段 lookup (Aden, 18/12/2026): click the map → JUPEM MyLot lot + PLANMalaysia iPlan zoning ----------
+// Both are public services that answer browsers from any site; the token is MyLot's own public visitor pass.
+const ML = { token: "o9mKeWLY9y",
+  hosts: { "10": "sgr", "11": "trg", "14": "kul", "15": "lbn", "01": "jhr", "02": "kdh", "03": "ktn", "04": "mlk", "05": "nsn", "06": "phg", "07": "png", "08": "prk", "09": "pls" },
+  grid: { "10": "3380", "14": "3380", "11": "3381", "15": "3376", "01": "3377", "02": "3383", "09": "3383", "03": "3385", "04": "3378", "05": "3378", "06": "3379", "07": "3382", "08": "3384" },
+  proj: {
+    "3377": "+proj=cass +lat_0=2.0425561000 +lon_0=103.5610659167 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3378": "+proj=cass +lat_0=2.7121205083 +lon_0=101.9397026917 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3379": "+proj=cass +lat_0=3.7107479528 +lon_0=102.4346132556 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3380": "+proj=cass +lat_0=3.6801049389 +lon_0=101.506801613 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3381": "+proj=cass +lat_0=4.9458255111 +lon_0=102.8936124889 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3382": "+proj=cass +lat_0=5.4208900917 +lon_0=100.3446556222 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3383": "+proj=cass +lat_0=5.9646726528 +lon_0=100.6363718333 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3384": "+proj=cass +lat_0=4.8590680222 +lon_0=100.8154084389 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3385": "+proj=cass +lat_0=5.8936332639 +lon_0=102.1756236917 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs",
+    "3376": "+proj=omerc +lat_0=4 +lonc=115 +alpha=53.31580995 +k=0.99984 +x_0=0 +y_0=0 +no_uoff +gamma=53.13010236111111 +ellps=GRS80 +units=m +no_defs" },
+  states: { "01": "Johor", "02": "Kedah", "03": "Kelantan", "04": "Melaka", "05": "Negeri Sembilan", "06": "Pahang", "07": "Pulau Pinang",
+    "08": "Perak", "09": "Perlis", "10": "Selangor", "11": "Terengganu", "14": "W.P. Kuala Lumpur", "15": "W.P. Labuan" } };
+async function mlGet(url, ms = 12000) {
+  const i = url.indexOf("/data/");   // MyLot sends the query Base64-encoded (the KL server rejects a plain one)
+  if (i > 0) url = url.slice(0, i) + "/data/?" + btoa(url.slice(i + 6));
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms);
+  try { const r = await fetch(url, { headers: { token: ML.token }, signal: ac.signal, credentials: "omit" }); if (!r.ok) throw new Error(r.status); return await r.json(); }
+  finally { clearTimeout(tm); }
+}
+async function lotLookup(lat, lng) {
+  if (!window.proj4) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"),
+    { src: "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js", onload: ok, onerror: no })));
+  const st = String((await mlGet(`https://kom.kul.jupem.gov.my/jupemapi/GetNegeri?lng=${lng}&lat=${lat}`, 8000)).KodNegeri || "");
+  const r = { lat, lng, st, negeri: st ? `${st} - ${ML.states[st] || ""}` : "" };
+  const def = ML.proj[ML.grid[st]], host = ML.hosts[st];
+  const lot = (async () => {
+    if (!def || !host) return;   // Sabah / Sarawak are not in MyLot
+    const [x, y] = proj4("EPSG:4326", def, [lng, lat]), d = 0.3;
+    const where = `SDO_RELATE(GEOLOC,UDB.MAKE_ENVELOPE(${(x - d).toFixed(3)},${(y - d).toFixed(3)},${(x + d).toFixed(3)},${(y + d).toFixed(3)}),'MASK=ANYINTERACT')='TRUE'`;
+    for (const [tb, label] of [["CSRS.NDCDBLOT", "NDCDB Lot"], ["CSRS.RELATIVE_NDCDBLOT", "Relative NDCDB Lot"]]) {
+      const row = ((await mlGet(`https://kom.${host}.jupem.gov.my/data/select/ekadas/${tb}:DAERAH,MUKIM,SEKSYEN,LOT,UPI,PA,GEOLOC?$geometryFormat=geojson&&${where}`))[tb] || [])[0];
+      if (!row) continue;
+      Object.assign(r, { layer: label, daerah: row.DAERAH, mukim: row.MUKIM, seksyen: row.SEKSYEN, lot: row.LOT, upi: row.UPI, pa: row.PA });
+      try { const g = row.GEOLOC.GeoJSON, c = g.type === "Polygon" ? g.coordinates[0] : g.coordinates[0][0];
+        r.ring = c.map(p => proj4(def, "EPSG:4326", p).reverse()); } catch {}
+      return;
+    }
+  })().catch(() => { r.lotErr = true; });
+  const plan = (async () => {
+    if (!st) return;
+    const L = [`gunatanah_zoning_${st}`, `gunatanah_semasa_${st}`].map(x => "iplan:" + x).join(","), d = 0.00005;
+    const res = await fetch(`https://iplan.planmalaysia.gov.my/geopro/iplan/wms?service=WMS&version=1.1.1&request=GetFeatureInfo&layers=${L}&query_layers=${L}`
+      + `&styles=&srs=EPSG:4326&bbox=${[lng - d, lat - d, lng + d, lat + d]}&width=101&height=101&x=50&y=50&info_format=application/json&feature_count=10`);
+    const body = await res.text();
+    if (!res.ok || /ServiceException/.test(body)) { r.planErr = true; return; }
+    const fs = JSON.parse(body).features || [];
+    const of = k => fs.filter(f => String(f.id).startsWith(k)).map(f => f.properties).sort((a, b) => (b.tahun_data || 0) - (a.tahun_data || 0))[0];
+    const z = of("gunatanah_zoning_"), u = of("gunatanah_semasa_"), v = x => x && x !== "N/A" ? String(x).trim() : "";
+    const g = o => [v(o?.gunatanah_1), v(o?.gunatanah_2), v(o?.gunatanah_3)].filter(Boolean).join(" · ");
+    const a = z || u;
+    Object.assign(r, { zoning: g(z), rt: v(z?.nama_rancangan_tempatan), semasa: g(u), pbt: v(a?.nama_pbt),
+      dName: v(a?.nama_daerah), mName: v(a?.nama_mukim), sName: v(a?.nama_seksyen), ha: +(z?.luas_hektar || u?.luas_hektar) || 0 });
+  })().catch(() => { r.planErr = true; });
+  await Promise.all([lot, plan]);
+  return r;
+}
+function lotHtml(r) {
+  const row = (k, x) => x ? `<tr><th>${k}</th><td>${e(x)}</td></tr>` : "", nm = (c, n) => c ? (n ? `${c} - ${n}` : c) : "";
+  const ll = `${r.lat.toFixed(6)},${r.lng.toFixed(6)}`;
+  return `<div class="lotpop"><b>${T("位置", "Location")} (${ll})</b>
+    ${r.lot ? `<div class="lot-h">${e(r.layer)} · MyLot</div><table>${row(T("州", "Negeri"), r.negeri)}${row(T("县", "Daerah"), nm(r.daerah, r.dName))}
+      ${row("Mukim", nm(r.mukim, r.mName))}${row(T("区", "Seksyen"), nm(r.seksyen, r.sName))}<tr><th>No. Lot</th><td class="lot-no">${e(r.lot)}</td></tr>
+      ${row("UPI", r.upi)}${row("PA", r.pa)}</table>`
+      : `<p class="small muted">${r.lotErr ? T("JUPEM MyLot 暂时连不上。", "JUPEM MyLot is not answering right now.") : T("这里找不到地段（只有半岛和纳闽）。", "No lot found here (MyLot covers the Peninsula and Labuan only).")}</p>`}
+    ${r.zoning || r.semasa ? `<div class="lot-h">iPlan · PLANMalaysia</div><table>${r.zoning ? `<tr><th>Zoning</th><td class="lot-z">${e(r.zoning)}</td></tr>` : ""}
+      ${row("RT", r.rt)}${row(T("现用途", "Current use"), r.semasa)}${row("PBT", r.pbt)}${r.ha ? row(T("面积", "Area"), `${r.ha} ha (${Math.round(r.ha * 107639).toLocaleString()} sf)`) : ""}</table>`
+      : r.planErr ? `<p class="small muted">${T("iPlan 暂时连不上。", "iPlan is not answering right now.")}</p>` : ""}
+    <div class="small"><a href="https://www.google.com/maps?q=${ll}" target="_blank" rel="noopener">Google Maps</a> ·
+      <a href="https://iplan.planmalaysia.gov.my/public/geoportal" target="_blank" rel="noopener">iPlan</a> ·
+      <a href="https://mylot.jupem.gov.my/" target="_blank" rel="noopener">MyLot</a></div>
+    <p class="small muted">${T("资料来自 JUPEM 和 PLANMalaysia，只供参考，请以地契和规划准证为准。", "From JUPEM and PLANMalaysia, for reference only; the land title and planning permission prevail.")}</p></div>`;
+}
+function lotOnClick(map) {
+  let shape = null;
+  map.on("click", async ev => {
+    const { lat, lng } = ev.latlng;
+    const pop = L.popup({ maxWidth: 340 }).setLatLng(ev.latlng).setContent(`<div class="lotpop">${T("查询地段中…", "Looking up the lot…")}</div>`).openOn(map);
+    shape?.remove(); shape = null;
+    let r;
+    try { r = await lotLookup(lat, lng); } catch { r = { lat, lng, lotErr: true }; }
+    if (!pop.isOpen()) return;
+    pop.setContent(lotHtml(r));
+    if (r.ring) shape = L.polygon(r.ring, { color: "#c0392b", weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map);
+  });
+}
+
 // ---------- router ----------
 const routes = [
   [/^#?\/?$/, viewHome, "public"],
@@ -458,7 +550,8 @@ async function viewProjects() {
     <div class="listing">
       <div class="results"><h1>${T("工厂、工业地与店铺 Projects", "Factories, Industrial Land & Shoplots")}</h1><div class="muted small" id="count"></div><div class="cards" id="list"></div></div>
       <div class="mapbox"><div id="map"></div>
-        <label class="map-opt"><input type="checkbox" id="inview" ${saved.inview ? "checked" : ""}> ${T("只显示地图范围内的 project", "Only show projects in map area")}</label></div>
+        <label class="map-opt"><input type="checkbox" id="inview" ${saved.inview ? "checked" : ""}> ${T("只显示地图范围内的 project", "Only show projects in map area")}</label>
+        <div class="small muted map-opt">📍 ${T("点地图任何地方，查地段（MyLot）和规划（iPlan）", "Click anywhere on the map to check the lot (MyLot) and zoning (iPlan)")}</div></div>
     </div>
     <button class="btn view-toggle" id="toggle">🗺 ${T("地图", "Map")}</button>`);
   fitListing();
@@ -472,6 +565,7 @@ async function viewProjects() {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(listMap);
     cluster = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 40, showCoverageOnHover: false }) : L.layerGroup();
     listMap.addLayer(cluster);
+    lotOnClick(listMap);
     projects.filter(hasGeo).forEach(p => {
       const m = L.marker([p.lat, p.lng], { icon: pinIcon(false, p.geo_approx), title: p.name });
       m.bindPopup(`<a class="mpop" href="#/p/${encodeURIComponent(p.slug)}" style="display:block;color:inherit;text-decoration:none">
