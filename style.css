@@ -351,3 +351,10 @@ body.pdfmake .pp [contenteditable]:hover { outline: 0; }
 .map-hint { top: auto; bottom: 12px; }
 .lotmap { position: relative; height: calc(100vh - 90px); min-height: 420px; margin: -8px 0 0; border-radius: 10px; overflow: hidden; }
 #lotmap { position: absolute; inset: 0; }
+.lot-search { position: absolute; z-index: 600; top: 12px; left: 60px; width: min(440px, calc(100% - 200px)); display: flex; flex-wrap: wrap; gap: 6px; }
+.lot-search input { flex: 1; min-width: 0; margin: 0; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.lot-res { flex-basis: 100%; background: #fff; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.25); overflow: hidden; }
+.lot-res:empty { display: none; }
+.lot-res p { margin: 0; padding: 8px 12px; font-size: 13px; }
+.lot-res button { display: block; width: 100%; text-align: left; background: #fff; border: 0; border-bottom: 1px solid #eee; padding: 8px 12px; font-size: 13px; cursor: pointer; color: inherit; }
+.lot-res button:hover { background: #f3f6fa; }

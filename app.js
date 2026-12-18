@@ -289,9 +289,10 @@ async function mlGet(url, ms = 12000) {
   try { const r = await fetch(url, { headers: { token: ML.token }, signal: ac.signal, credentials: "omit" }); if (!r.ok) throw new Error(r.status); return await r.json(); }
   finally { clearTimeout(tm); }
 }
+const loadProj4 = () => window.proj4 ? Promise.resolve() : new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"),
+  { src: "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js", onload: ok, onerror: no })));
 async function lotLookup(lat, lng) {
-  if (!window.proj4) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"),
-    { src: "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js", onload: ok, onerror: no })));
+  await loadProj4();
   const st = String((await mlGet(`https://kom.kul.jupem.gov.my/jupemapi/GetNegeri?lng=${lng}&lat=${lat}`, 8000)).KodNegeri || "");
   const r = { lat, lng, st, negeri: st ? `${st} - ${ML.states[st] || ""}` : "" };
   const def = ML.proj[ML.grid[st]], host = ML.hosts[st];
@@ -344,26 +345,77 @@ function lotHtml(r) {
 }
 function lotOnClick(map) {
   let shape = null;
-  map.on("click", async ev => {
-    const { lat, lng } = ev.latlng;
-    const pop = L.popup({ maxWidth: 340 }).setLatLng(ev.latlng).setContent(`<div class="lotpop">${T("查询地段中…", "Looking up the lot…")}</div>`).openOn(map);
+  const show = async latlng => {
+    const { lat, lng } = latlng;
+    const pop = L.popup({ maxWidth: 340 }).setLatLng(latlng).setContent(`<div class="lotpop">${T("查询地段中…", "Looking up the lot…")}</div>`).openOn(map);
     shape?.remove(); shape = null;
     let r;
     try { r = await lotLookup(lat, lng); } catch { r = { lat, lng, lotErr: true }; }
     if (!pop.isOpen()) return;
     pop.setContent(lotHtml(r));
     if (r.ring) shape = L.polygon(r.ring, { color: "#c0392b", weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map);
-  });
+  };
+  map.on("click", ev => show(ev.latlng));
+  return show;
+}
+// Map page search: "3.01, 101.59" → that spot; a lot number ("1506", "Lot 1506") → that lot in the district at the
+// map centre (one row per mukim); anything else → an address search (OpenStreetMap, Malaysia only)
+async function lotSearch(text, map) {
+  const t = text.trim(), c = t.match(/^(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)$/);
+  if (c) return [{ label: t, lat: +c[1], lng: +c[2] }];
+  const n = t.match(/^(?:lot|pt|no\.?\s*lot)?\s*(\d+)$/i)?.[1];
+  if (!n) {
+    const j = await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=my&limit=6&accept-language=en&q=${encodeURIComponent(t)}`)).json();
+    return j.map(x => ({ label: x.display_name, lat: +x.lat, lng: +x.lon }));
+  }
+  await loadProj4();
+  const { lat, lng } = map.getCenter();
+  const st = String((await mlGet(`https://kom.kul.jupem.gov.my/jupemapi/GetNegeri?lng=${lng}&lat=${lat}`, 8000)).KodNegeri || "");
+  const def = ML.proj[ML.grid[st]], host = ML.hosts[st] && `https://kom.${ML.hosts[st]}.jupem.gov.my`;
+  if (!def || !host) throw new Error("state");
+  const [x, y] = proj4("EPSG:4326", def, [lng, lat]);
+  let dae = "";
+  for (const d of [300, 3000]) {   // the district: from any lot near the map centre
+    const w = `SDO_RELATE(GEOLOC,UDB.MAKE_ENVELOPE(${(x - d).toFixed(3)},${(y - d).toFixed(3)},${(x + d).toFixed(3)},${(y + d).toFixed(3)}),'MASK=ANYINTERACT')='TRUE'`;
+    dae = ((await mlGet(`${host}/data/select/ekadas/CSRS.NDCDBLOT:DAERAH?${w}`))["CSRS.NDCDBLOT"] || [])[0]?.DAERAH || "";
+    if (dae) break;
+  }
+  if (!dae) throw new Error("district");
+  const [rows, names] = await Promise.all([
+    mlGet(`${host}/data/select/ekadas/CSRS.NDCDBLOT:MUKIM,SEKSYEN,LOT,GEOLOC?$geometryFormat=geojson&&NEGERI='${st}'&&DAERAH='${dae}'&&LOT='${n}'`).then(j => j["CSRS.NDCDBLOT"] || []),
+    mlGet(`${host}/data/select/ekadas/CSRS.T_MUKIM:KODMUKIM,KETERANGAN?KODNEGERI='${st}'&&KODDAERAH='${dae}'`).then(j => Object.fromEntries((j["CSRS.T_MUKIM"] || []).map(m => [m.KODMUKIM, m.KETERANGAN]))).catch(() => ({})) ]);
+  return rows.map(r => {
+    const g = r.GEOLOC?.GeoJSON, ring = g ? (g.type === "Polygon" ? g.coordinates[0] : g.coordinates[0][0]) : [];
+    const pts = ring.map(p => proj4(def, "EPSG:4326", p));
+    const [lo, la] = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length], [0, 0]);
+    return { label: `Lot ${r.LOT} · Mukim ${names[r.MUKIM] || r.MUKIM}${r.SEKSYEN && r.SEKSYEN !== "000" ? ` · Seksyen ${r.SEKSYEN}` : ""}`, lat: la, lng: lo };
+  }).filter(r => r.lat);
 }
 
 // Map page (Aden, 18/12/2026): a big satellite map; click anywhere → lot + zoning popup
 function viewLotMap() {
   render(`<div class="lotmap"><div id="lotmap"></div>
+    <form class="lot-search" id="lsf"><input id="lsq" placeholder="${T("地址、地方，或 Lot 号码（先把地图移到那个县）", "Address, place, or lot number (move the map to that district first)")}">
+      <button class="btn">${T("搜索", "Search")}</button><div id="lsr" class="lot-res"></div></form>
     <div class="map-opt map-hint">📍 ${T("点地图任何地方，查地段（MyLot）和规划（iPlan）", "Click anywhere on the map to check the lot (MyLot) and zoning (iPlan)")}</div></div>`);
   if (!window.L) return;
   listMap = L.map("lotmap", { scrollWheelZoom: true }).setView([3.05, 101.55], 11);   // listMap: route() removes it on leaving
   satLayers(listMap);
-  lotOnClick(listMap);
+  const show = lotOnClick(listMap), box = $("#lsr");
+  $("#lsf").onsubmit = async ev => {
+    ev.preventDefault();
+    const map = listMap, q = $("#lsq").value;
+    if (!q.trim()) return;
+    box.innerHTML = `<p>${T("搜索中…", "Searching…")}</p>`;
+    let res;
+    try { res = await lotSearch(q, map); }
+    catch { box.innerHTML = `<p>${T("搜索失败，请把地图移到那块地的县再试。", "Search failed. Move the map to the land's district and try again.")}</p>`; return; }
+    if (!res.length) { box.innerHTML = `<p>${T("找不到。Lot 号码只在地图中间的县里找。", "Nothing found. Lot numbers are searched in the district at the map centre.")}</p>`; return; }
+    const go = r => { box.innerHTML = ""; map.setView([r.lat, r.lng], 18); show(L.latLng(r.lat, r.lng)); };
+    if (res.length === 1) return go(res[0]);
+    box.innerHTML = res.map((r, i) => `<button type="button" data-i="${i}">${e(r.label)}</button>`).join("");
+    box.querySelectorAll("[data-i]").forEach(b => b.onclick = () => go(res[+b.dataset.i]));
+  };
 }
 // Satellite (Esri, with road and place names) by default, street map as the other choice
 function satLayers(map) {
