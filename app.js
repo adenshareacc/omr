@@ -603,11 +603,13 @@ const PTYPES = {
 // Area filter: nearby places grouped under the main city they belong to (first match wins; anything new shows under its own name)
 const AREAS = [
   ["Klang", /klang|meru|kapar|bbr|bukit raja|bukit tinggi/i],
-  ["Shah Alam", /shah alam|elmina|puncak alam|kemuning|kundang/i],
+  ["Puncak Alam", /puncak alam/i],
+  ["Shah Alam", /shah alam|elmina|kemuning/i],
   ["Banting", /banting|jenjarom|panglima garang/i],
   ["Petaling Jaya", /\bpj\b|petaling jaya|damansara/i],
   ["Sungai Buloh", /sungai buloh|coalfields/i],
-  ["Subang Jaya", /subang|puchong/i],
+  ["Subang Jaya", /subang/i],
+  ["Puchong", /puchong/i],
   ["Kajang", /kajang|cheras|balakong|serdang/i],
   ["Rawang", /rawang|serendah/i],
   ["Sepang", /sepang/i],
