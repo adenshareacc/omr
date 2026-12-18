@@ -253,7 +253,7 @@ function renderNav() {
   let html = "";
   if (me && me.profile.status === "approved") {
     const picked = compareList().length;
-    html += link("#/projects", "Projects") + link("#/vs", `${T("项目对比", "Compare")}${picked ? ` (${picked})` : ""}`) + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
+    html += link("#/projects", "Projects") + link("#/vs", `${T("项目对比", "Compare")}${picked ? ` (${picked})` : ""}`) + link("#/map", T("地段地图", "Map")) + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
     if (isAdmin()) html += link("#/admin/upload", "上传资料") + link("#/admin/users", "Agents") + (SHOW_COMPARE ? link("#/admin/comparables", "成交记录") : "");
     html += link("#/me", T("我的资料", "My profile")) + `<a href="#/logout">${T("登出", "Log out")}</a>`;
   } else if (me) {
@@ -357,6 +357,26 @@ function lotOnClick(map) {
   });
 }
 
+// Map page (Aden, 18/12/2026): a big satellite map; click anywhere → lot + zoning popup
+function viewLotMap() {
+  render(`<div class="lotmap"><div id="lotmap"></div>
+    <div class="map-opt map-hint">📍 ${T("点地图任何地方，查地段（MyLot）和规划（iPlan）", "Click anywhere on the map to check the lot (MyLot) and zoning (iPlan)")}</div></div>`);
+  if (!window.L) return;
+  listMap = L.map("lotmap", { scrollWheelZoom: true }).setView([3.05, 101.55], 11);   // listMap: route() removes it on leaving
+  satLayers(listMap);
+  lotOnClick(listMap);
+}
+// Satellite (Esri, with road and place names) by default, street map as the other choice
+function satLayers(map) {
+  const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
+  const sat = L.layerGroup([L.tileLayer(esri + "World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "&copy; Esri" }),
+    L.tileLayer(esri + "Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19 }),
+    L.tileLayer(esri + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19 })]).addTo(map);
+  const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+  L.control.layers({ Satellite: sat, Map: osm }, null, { collapsed: false, position: "topright" }).addTo(map);
+}
+
 // ---------- router ----------
 const routes = [
   [/^#?\/?$/, viewHome, "public"],
@@ -369,6 +389,7 @@ const routes = [
   [/^#\/p\/([^/?]+)$/, viewProject, "approved"],
   [/^#\/proposal\/([^/?]+)$/, viewProposal, "approved"],
   [/^#\/vs$/, viewVersus, "approved"],
+  [/^#\/map$/, viewLotMap, "approved"],
   ...(SHOW_COMPARE ? [[/^#\/compare(?:\/([^/?]+))?$/, viewCompare, "approved"]] : []),
   [/^#\/admin\/upload$/, viewUpload, "admin"],
   [/^#\/admin\/review\/(\d+)$/, viewReview, "admin"],
@@ -550,8 +571,7 @@ async function viewProjects() {
     <div class="listing">
       <div class="results"><h1>${T("工厂、工业地与店铺 Projects", "Factories, Industrial Land & Shoplots")}</h1><div class="muted small" id="count"></div><div class="cards" id="list"></div></div>
       <div class="mapbox"><div id="map"></div>
-        <label class="map-opt"><input type="checkbox" id="inview" ${saved.inview ? "checked" : ""}> ${T("只显示地图范围内的 project", "Only show projects in map area")}</label>
-        <div class="small muted map-opt map-hint">📍 ${T("点地图任何地方，查地段（MyLot）和规划（iPlan）", "Click anywhere on the map to check the lot (MyLot) and zoning (iPlan)")}</div></div>
+        <label class="map-opt"><input type="checkbox" id="inview" ${saved.inview ? "checked" : ""}> ${T("只显示地图范围内的 project", "Only show projects in map area")}</label></div>
     </div>
     <button class="btn view-toggle" id="toggle">🗺 ${T("地图", "Map")}</button>`);
   fitListing();
@@ -561,11 +581,9 @@ async function viewProjects() {
   let cluster = null;
   if (window.L) {
     listMap = L.map("map", { scrollWheelZoom: true }).setView([3.05, 101.55], 10);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(listMap);
+    satLayers(listMap);
     cluster = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 40, showCoverageOnHover: false }) : L.layerGroup();
     listMap.addLayer(cluster);
-    lotOnClick(listMap);
     projects.filter(hasGeo).forEach(p => {
       const m = L.marker([p.lat, p.lng], { icon: pinIcon(false, p.geo_approx), title: p.name });
       m.bindPopup(`<a class="mpop" href="#/p/${encodeURIComponent(p.slug)}" style="display:block;color:inherit;text-decoration:none">
