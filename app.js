@@ -551,7 +551,7 @@ async function viewProjects() {
       <div class="results"><h1>${T("工厂、工业地与店铺 Projects", "Factories, Industrial Land & Shoplots")}</h1><div class="muted small" id="count"></div><div class="cards" id="list"></div></div>
       <div class="mapbox"><div id="map"></div>
         <label class="map-opt"><input type="checkbox" id="inview" ${saved.inview ? "checked" : ""}> ${T("只显示地图范围内的 project", "Only show projects in map area")}</label>
-        <div class="small muted map-opt">📍 ${T("点地图任何地方，查地段（MyLot）和规划（iPlan）", "Click anywhere on the map to check the lot (MyLot) and zoning (iPlan)")}</div></div>
+        <div class="small muted map-opt map-hint">📍 ${T("点地图任何地方，查地段（MyLot）和规划（iPlan）", "Click anywhere on the map to check the lot (MyLot) and zoning (iPlan)")}</div></div>
     </div>
     <button class="btn view-toggle" id="toggle">🗺 ${T("地图", "Map")}</button>`);
   fitListing();

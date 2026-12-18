@@ -348,3 +348,4 @@ body.pdfmake .pp [contenteditable]:hover { outline: 0; }
 .lot-h { font-weight: 700; color: #6a1b9a; margin-top: 6px; }
 .lot-no { font-weight: 700; color: #6a1b9a; font-size: 15px; }
 .lot-z { color: #1b7f3a; font-weight: 600; }
+.map-hint { top: auto; bottom: 12px; }
