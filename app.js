@@ -291,6 +291,36 @@ async function mlGet(url, ms = 12000) {
 }
 const loadProj4 = () => window.proj4 ? Promise.resolve() : new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"),
   { src: "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js", onload: ok, onerror: no })));
+// Lot sides from the JUPEM boundary (metres on the state grid): survey points along a straight side are merged into one side
+const ftLen = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.3048;
+function lotSides(ring) {
+  const p = ring.slice(0, -1);   // GeoJSON repeats the first point at the end
+  const at = i => p[(i + p.length) % p.length];
+  const area = Math.abs(p.reduce((t, a, i) => t + a[0] * at(i + 1)[1] - at(i + 1)[0] * a[1], 0)) / 2;
+  const off = i => { const [a, b, q] = [at(i - 1), at(i + 1), at(i)], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const h = d ? Math.abs((b[0] - a[0]) * (a[1] - q[1]) - (a[0] - q[0]) * (b[1] - a[1])) / d : 0;
+    return h / Math.max(Math.sqrt(area) * 0.01, d * 0.015); };   // under 1 = as good as straight
+  while (p.length > 3) {
+    const o = p.map((_, i) => off(i)), m = Math.min(...o);
+    if (m > 1) break;
+    p.splice(o.indexOf(m), 1);
+  }
+  return p.map((a, i) => [a, at(i + 1)]);
+}
+// Length x width in ft: four sides → average of the opposite sides; other shapes → the smallest rectangle around the lot
+function lotSize(sides) {
+  const f = sides.map(([a, b]) => ftLen(a, b));
+  let w, l;
+  if (f.length === 4) [w, l] = [(f[0] + f[2]) / 2, (f[1] + f[3]) / 2];
+  else for (const [a, b] of sides) {
+    const t = Math.atan2(b[1] - a[1], b[0] - a[0]), c = Math.cos(t), s = Math.sin(t);
+    const span = g => { const v = sides.map(x => g(x[0])); return (Math.max(...v) - Math.min(...v)) / 0.3048; };
+    const x = span(q => q[0] * c + q[1] * s), y = span(q => q[1] * c - q[0] * s);
+    if (!w || x * y < w * l) [w, l] = [x, y];
+  }
+  return { l: Math.max(w, l), w: Math.min(w, l), box: f.length !== 4 };
+}
+const ftTxt = n => `${Math.round(n).toLocaleString()} ft`;
 async function lotLookup(lat, lng) {
   await loadProj4();
   const st = String((await mlGet(`https://kom.kul.jupem.gov.my/jupemapi/GetNegeri?lng=${lng}&lat=${lat}`, 8000)).KodNegeri || "");
@@ -305,7 +335,10 @@ async function lotLookup(lat, lng) {
       if (!row) continue;
       Object.assign(r, { layer: label, daerah: row.DAERAH, mukim: row.MUKIM, seksyen: row.SEKSYEN, lot: row.LOT, upi: row.UPI, pa: row.PA });
       try { const g = row.GEOLOC.GeoJSON, c = g.type === "Polygon" ? g.coordinates[0] : g.coordinates[0][0];
-        r.ring = c.map(p => proj4(def, "EPSG:4326", p).reverse()); } catch {}
+        r.ring = c.map(p => proj4(def, "EPSG:4326", p).reverse());
+        const sides = lotSides(c);
+        r.size = lotSize(sides);
+        r.sides = sides.map(([a, b]) => ({ ft: ftLen(a, b), a: proj4(def, "EPSG:4326", a).reverse(), b: proj4(def, "EPSG:4326", b).reverse() })); } catch {}
       return;
     }
   })().catch(() => { r.lotErr = true; });
@@ -333,6 +366,7 @@ function lotHtml(r) {
   return `<div class="lotpop"><b>${T("位置", "Location")} (${ll})</b>
     ${r.lot ? `<div class="lot-h">${e(r.layer)} · MyLot</div><table>${row(T("州", "Negeri"), r.negeri)}${row(T("县", "Daerah"), nm(r.daerah, r.dName))}
       ${row("Mukim", nm(r.mukim, r.mName))}${row(T("区", "Seksyen"), nm(r.seksyen, r.sName))}<tr><th>No. Lot</th><td class="lot-no">${e(r.lot)}</td></tr>
+      ${r.size ? `<tr><th>${T("长 x 宽", "L x W")}</th><td class="lot-no">${ftTxt(r.size.l)} x ${ftTxt(r.size.w)}${r.size.box ? ` <span class="small muted">${T("（不规则，最长 x 最宽）", "(irregular, longest x widest)")}</span>` : ""}</td></tr>` : ""}
       ${row("UPI", r.upi)}${row("PA", r.pa)}</table>`
       : `<p class="small muted">${r.lotErr ? T("JUPEM MyLot 暂时连不上。", "JUPEM MyLot is not answering right now.") : T("这里找不到地段（只有半岛和纳闽）。", "No lot found here (MyLot covers the Peninsula and Labuan only).")}</p>`}
     ${r.zoning || r.semasa ? `<div class="lot-h">iPlan · PLANMalaysia</div><table>${r.zoning ? `<tr><th>Zoning</th><td class="lot-z">${e(r.zoning)}</td></tr>` : ""}
@@ -344,16 +378,27 @@ function lotHtml(r) {
     <p class="small muted">${T("资料来自 JUPEM 和 PLANMalaysia，只供参考，请以地契和规划准证为准。", "From JUPEM and PLANMalaysia, for reference only; the land title and planning permission prevail.")}</p></div>`;
 }
 function lotOnClick(map) {
-  let shape = null;
+  let shape = null, sides = [];
+  const tags = L.layerGroup().addTo(map);
+  const drawTags = () => {   // ft on every side; a side too short on screen gets its label after zooming in
+    tags.clearLayers();
+    for (const s of sides) {
+      const a = map.latLngToLayerPoint(s.a), b = map.latLngToLayerPoint(s.b);
+      if (a.distanceTo(b) > 24) L.tooltip({ permanent: true, direction: "center", className: "lot-ft" })
+        .setLatLng(map.layerPointToLatLng(a.add(b).divideBy(2))).setContent(ftTxt(s.ft)).addTo(tags);
+    }
+  };
+  map.on("zoomend", drawTags);
   const show = async latlng => {
     const { lat, lng } = latlng;
     const pop = L.popup({ maxWidth: 340 }).setLatLng(latlng).setContent(`<div class="lotpop">${T("查询地段中…", "Looking up the lot…")}</div>`).openOn(map);
-    shape?.remove(); shape = null;
+    shape?.remove(); shape = null; sides = []; drawTags();
     let r;
     try { r = await lotLookup(lat, lng); } catch { r = { lat, lng, lotErr: true }; }
     if (!pop.isOpen()) return;
     pop.setContent(lotHtml(r));
     if (r.ring) shape = L.polygon(r.ring, { color: "#c0392b", weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map);
+    sides = r.sides || []; drawTags();
   };
   map.on("click", ev => show(ev.latlng));
   return show;
