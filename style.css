@@ -349,8 +349,11 @@ body.pdfmake .pp [contenteditable]:hover { outline: 0; }
 .lot-no { font-weight: 700; color: #6a1b9a; font-size: 15px; }
 .lot-ft { background: #c0392b; color: #fff; border: 1px solid #fff; border-radius: 4px; padding: 1px 5px; font-weight: 700; font-size: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
 .lot-z { color: #1b7f3a; font-weight: 600; }
-.map-hint { top: auto; bottom: 12px; }
-.lotmap { position: relative; height: calc(100vh - 90px); min-height: 420px; margin: -8px 0 0; border-radius: 10px; overflow: hidden; }
+.lot-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: minmax(0, 1fr); gap: 12px; margin: -8px 0 0; height: calc(100vh - 90px); min-height: 420px; }
+.lotmap { position: relative; border-radius: 10px; overflow: hidden; }
+.lot-side { background: #fff; border-radius: 10px; padding: 14px; overflow-y: auto; box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+.lot-side > p { margin: 0; }
+@media (max-width: 900px) { .lot-wrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; height: auto; } .lotmap { height: 60vh; min-height: 340px; } }
 #lotmap { position: absolute; inset: 0; }
 .lot-search { position: absolute; z-index: 600; top: 12px; left: 60px; width: min(440px, calc(100% - 200px)); display: flex; flex-wrap: wrap; gap: 6px; }
 .lot-search input { flex: 1; min-width: 0; margin: 0; box-shadow: 0 1px 4px rgba(0,0,0,.25); }

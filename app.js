@@ -293,10 +293,11 @@ const loadProj4 = () => window.proj4 ? Promise.resolve() : new Promise((ok, no) 
   { src: "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js", onload: ok, onerror: no })));
 // Lot sides from the JUPEM boundary (metres on the state grid): survey points along a straight side are merged into one side
 const ftLen = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.3048;
+const ringArea = c => Math.abs(c.reduce((t, a, i) => { const b = c[(i + 1) % c.length]; return t + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
 function lotSides(ring) {
   const p = ring.slice(0, -1);   // GeoJSON repeats the first point at the end
   const at = i => p[(i + p.length) % p.length];
-  const area = Math.abs(p.reduce((t, a, i) => t + a[0] * at(i + 1)[1] - at(i + 1)[0] * a[1], 0)) / 2;
+  const area = ringArea(p);
   const off = i => { const [a, b, q] = [at(i - 1), at(i + 1), at(i)], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const h = d ? Math.abs((b[0] - a[0]) * (a[1] - q[1]) - (a[0] - q[0]) * (b[1] - a[1])) / d : 0;
     return h / Math.max(Math.sqrt(area) * 0.01, d * 0.015); };   // under 1 = as good as straight
@@ -337,7 +338,7 @@ async function lotLookup(lat, lng) {
       try { const g = row.GEOLOC.GeoJSON, c = g.type === "Polygon" ? g.coordinates[0] : g.coordinates[0][0];
         r.ring = c.map(p => proj4(def, "EPSG:4326", p).reverse());
         const sides = lotSides(c);
-        r.size = lotSize(sides);
+        r.size = { ...lotSize(sides), sf: ringArea(c) / 0.3048 ** 2 };
         r.sides = sides.map(([a, b]) => ({ ft: ftLen(a, b), a: proj4(def, "EPSG:4326", a).reverse(), b: proj4(def, "EPSG:4326", b).reverse() })); } catch {}
       return;
     }
@@ -366,19 +367,20 @@ function lotHtml(r) {
   return `<div class="lotpop"><b>${T("位置", "Location")} (${ll})</b>
     ${r.lot ? `<div class="lot-h">${e(r.layer)} · MyLot</div><table>${row(T("州", "Negeri"), r.negeri)}${row(T("县", "Daerah"), nm(r.daerah, r.dName))}
       ${row("Mukim", nm(r.mukim, r.mName))}${row(T("区", "Seksyen"), nm(r.seksyen, r.sName))}<tr><th>No. Lot</th><td class="lot-no">${e(r.lot)}</td></tr>
-      ${r.size ? `<tr><th>${T("长 x 宽", "L x W")}</th><td class="lot-no">${ftTxt(r.size.l)} x ${ftTxt(r.size.w)}${r.size.box ? ` <span class="small muted">${T("（不规则，最长 x 最宽）", "(irregular, longest x widest)")}</span>` : ""}</td></tr>` : ""}
+      ${r.size ? `<tr><th>${T("长 x 宽", "L x W")}</th><td class="lot-no">${ftTxt(r.size.l)} x ${ftTxt(r.size.w)}${r.size.box ? ` <span class="small muted">${T("（不规则，最长 x 最宽）", "(irregular, longest x widest)")}</span>` : ""}</td></tr>
+        <tr><th>${T("地段面积", "Lot area")}</th><td class="lot-no">${Math.round(r.size.sf).toLocaleString()} sf (${(r.size.sf / 43560).toFixed(3)} ac)</td></tr>` : ""}
       ${row("UPI", r.upi)}${row("PA", r.pa)}</table>`
       : `<p class="small muted">${r.lotErr ? T("JUPEM MyLot 暂时连不上。", "JUPEM MyLot is not answering right now.") : T("这里找不到地段（只有半岛和纳闽）。", "No lot found here (MyLot covers the Peninsula and Labuan only).")}</p>`}
     ${r.zoning || r.semasa ? `<div class="lot-h">iPlan · PLANMalaysia</div><table>${r.zoning ? `<tr><th>Zoning</th><td class="lot-z">${e(r.zoning)}</td></tr>` : ""}
-      ${row("RT", r.rt)}${row(T("现用途", "Current use"), r.semasa)}${row("PBT", r.pbt)}${r.ha ? row(T("面积", "Area"), `${r.ha} ha (${Math.round(r.ha * 107639).toLocaleString()} sf)`) : ""}</table>`
+      ${row("RT", r.rt)}${row(T("现用途", "Current use"), r.semasa)}${row("PBT", r.pbt)}${r.ha ? row(T("规划区面积", "Zone area"), `${r.ha} ha (${Math.round(r.ha * 107639).toLocaleString()} sf)`) : ""}</table>`
       : r.planErr ? `<p class="small muted">${T("iPlan 暂时连不上。", "iPlan is not answering right now.")}</p>` : ""}
     <div class="small"><a href="https://www.google.com/maps?q=${ll}" target="_blank" rel="noopener">Google Maps</a> ·
       <a href="https://iplan.planmalaysia.gov.my/public/geoportal" target="_blank" rel="noopener">iPlan</a> ·
       <a href="https://mylot.jupem.gov.my/" target="_blank" rel="noopener">MyLot</a></div>
     <p class="small muted">${T("资料来自 JUPEM 和 PLANMalaysia，只供参考，请以地契和规划准证为准。", "From JUPEM and PLANMalaysia, for reference only; the land title and planning permission prevail.")}</p></div>`;
 }
-function lotOnClick(map) {
-  let shape = null, sides = [];
+function lotOnClick(map, side) {   // side: the panel next to the map that shows the lot's info
+  let shape = null, sides = [], asked = 0;
   const tags = L.layerGroup().addTo(map);
   const drawTags = () => {   // ft on every side; a side too short on screen gets its label after zooming in
     tags.clearLayers();
@@ -391,13 +393,16 @@ function lotOnClick(map) {
   map.on("zoomend", drawTags);
   const show = async latlng => {
     const { lat, lng } = latlng;
-    const pop = L.popup({ maxWidth: 340 }).setLatLng(latlng).setContent(`<div class="lotpop">${T("查询地段中…", "Looking up the lot…")}</div>`).openOn(map);
-    shape?.remove(); shape = null; sides = []; drawTags();
+    const n = ++asked;
+    side.innerHTML = `<div class="lotpop">${T("查询地段中…", "Looking up the lot…")}</div>`;
+    shape?.remove(); sides = []; drawTags();
+    shape = L.layerGroup([L.circleMarker(latlng, { radius: 5, color: "#fff", weight: 2, fillColor: "#c0392b", fillOpacity: 1, interactive: false })]).addTo(map);
     let r;
     try { r = await lotLookup(lat, lng); } catch { r = { lat, lng, lotErr: true }; }
-    if (!pop.isOpen()) return;
-    pop.setContent(lotHtml(r));
-    if (r.ring) shape = L.polygon(r.ring, { color: "#c0392b", weight: 2, fillOpacity: 0.12, interactive: false }).addTo(map);
+    if (n !== asked || map !== listMap) return;   // another spot was clicked, or the page was left
+    side.innerHTML = lotHtml(r);
+    side.scrollTop = 0;
+    if (r.ring) L.polygon(r.ring, { color: "#c0392b", weight: 2, fillOpacity: 0.12, interactive: false }).addTo(shape);
     sides = r.sides || []; drawTags();
   };
   map.on("click", ev => show(ev.latlng));
@@ -438,16 +443,18 @@ async function lotSearch(text, map) {
   }).filter(r => r.lat).sort((a, b) => a.label.localeCompare(b.label));
 }
 
-// Map page (Aden, 18/12/2026): a big satellite map; click anywhere → lot + zoning popup
+// Map page (Aden, 18/12/2026): a big satellite map; click anywhere → lot + zoning in the panel beside it
 function viewLotMap() {
-  render(`<div class="lotmap"><div id="lotmap"></div>
+  document.body.classList.add("proj");
+  render(`<div class="lot-wrap"><div class="lotmap"><div id="lotmap"></div>
     <form class="lot-search" id="lsf"><input id="lsq" placeholder="${T("地址、地方，或 Lot 号码（先把地图移到那个县）", "Address, place, or lot number (move the map to that district first)")}">
       <button class="btn">${T("搜索", "Search")}</button><div id="lsr" class="lot-res"></div></form>
-    <div class="map-opt map-hint">📍 ${T("点地图任何地方，查地段（MyLot）和规划（iPlan）", "Click anywhere on the map to check the lot (MyLot) and zoning (iPlan)")}</div></div>`);
+    </div><aside class="lot-side" id="lside">
+    <p class="muted">📍 ${T("点地图任何地方，查地段（MyLot）和规划（iPlan）", "Click anywhere on the map to check the lot (MyLot) and zoning (iPlan)")}</p></aside></div>`);
   if (!window.L) return;
   listMap = L.map("lotmap", { scrollWheelZoom: true }).setView([3.05, 101.55], 11);   // listMap: route() removes it on leaving
   satLayers(listMap);
-  const show = lotOnClick(listMap), box = $("#lsr");
+  const show = lotOnClick(listMap, $("#lside")), box = $("#lsr");
   $("#lsf").onsubmit = async ev => {
     ev.preventDefault();
     const map = listMap, q = $("#lsq").value;
