@@ -252,7 +252,7 @@ function renderNav() {
   const link = (href, label) => `<a href="${href}" class="${r.startsWith(href) ? "active" : ""}">${label}</a>`;
   let html = "";
   if (me && me.profile.status === "approved") {
-    html += link("#/projects", "Projects") + link("#/map", T("地段地图", "Map")) + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
+    html += link("#/projects", "Projects") + link("#/map", T("地段地图", "Map")) + link("#/land", "Land Deal") + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
     if (isAdmin()) html += link("#/admin/upload", "上传资料") + link("#/admin/users", "Agents") + (SHOW_COMPARE ? link("#/admin/comparables", "成交记录") : "");
     html += link("#/me", T("我的资料", "My profile")) + `<a href="#/logout">${T("登出", "Log out")}</a>`;
   } else if (me) {
@@ -470,6 +470,82 @@ function viewLotMap() {
     box.querySelectorAll("[data-i]").forEach(b => b.onclick = () => go(res[+b.dataset.i]));
   };
 }
+// Land Deal page (Aden, 28/12/2026): the "Land for sell" sheet on the map. files/lands.json is built by tools/lands_build.mjs;
+// it never holds the owners' names or phones, because every approved agent can read it.
+const CONV = { yes: ["已 convert", "Converted", "#1b7f3a"], part: ["部分 / 还没完成", "Partly / in progress", "#1f6fb2"],
+  no: ["还没 convert", "Not converted", "#d9730d"], "": ["Convert 待确认", "Conversion to confirm", "#6b7280"] };
+const convTxt = l => T(CONV[l.converted][0], CONV[l.converted][1]);
+const span = (a, f) => a[0] === a[1] ? f(a[0]) : `${f(a[0])} – ${f(a[1])}`;
+const landPsf = l => l.psf ? `${{ max: "< ", min: "≥ " }[l.q] || ""}RM ${span(l.psf, v => String(+v.toFixed(1)))} psf` : "";
+const landTotal = l => l.total ? `${{ max: "< ", min: "≥ " }[l.q] || ""}${/mil/i.test(l.price) ? "" : T("约 ", "approx. ")}${span(l.total, rm)}` : "";
+const landAsk = l => l.price || T("价钱待问", "Price on request");
+async function viewLand() {
+  const res = await sb.storage.from("docs").download("files/lands.json");
+  check(res, "读取 Land Deal ");
+  const { updated, lands } = JSON.parse(await res.data.text());
+  document.body.classList.add("proj");
+  const opt = (v, t) => `<option value="${v}">${t}</option>`;
+  render(`<div class="lot-wrap land"><div class="lotmap"><div id="lotmap"></div></div><aside class="lot-side" id="lside">
+    <div id="lfind"><b>Land Deal</b> <span class="small muted" id="lcount"></span>
+      <input id="lq" aria-label="${T("搜索", "Search")}" placeholder="${T("地区或 Lot 号码", "Area or lot number")}">
+      <div class="land-f"><select id="lconv" aria-label="Convert">${opt("all", T("Convert：全部", "Conversion: all"))}${Object.keys(CONV).map(k => opt(k, T(CONV[k][0], CONV[k][1]))).join("")}</select>
+      <select id="lten" aria-label="Tenure">${opt("", T("地契：全部", "Tenure: all"))}${opt("free", "Freehold")}${opt("lease", "Leasehold")}</select></div>
+      <p class="small muted">${T("资料更新", "Updated")}: ${e(updated)}</p><div id="llist"></div></div>
+    <div id="lone" hidden><button class="btn ghost sm" id="lback">← ${T("全部地", "All land")}</button><div id="ldeal"></div><div id="llot"></div></div></aside></div>`);
+  const map = listMap = window.L ? L.map("lotmap", { scrollWheelZoom: true }).setView([3.05, 101.55], 10) : null, marks = {};
+  const one = on => { $("#lone").hidden = !on; $("#lfind").hidden = on; $("#lside").scrollTop = 0; if (on) scrollTo(0, 0); };
+  let show, group;
+  const open = l => {
+    const row = (k, v) => v ? `<tr><th>${k}</th><td>${v}</td></tr>` : "", ask = T("待确认", "To confirm");
+    $("#ldeal").innerHTML = `<h2>${e(l.area)}</h2>${l.check ? `<p class="land-w">${T("Sheet 里标了粉红色，请先确认还卖不卖。", "Marked pink in the sheet: check that it is still for sale.")}</p>` : ""}
+      <table>${row(T("价钱", "Asking price"), `<b>${e(landAsk(l))}</b>`)}${row(T("总价", "Total"), landTotal(l))}${row("Per sqft", landPsf(l))}
+      ${row(T("面积", "Size"), e(l.size) + (l.ac ? ` <span class="muted">(${Math.round(l.ac * 43560).toLocaleString()} sf)</span>` : ""))}
+      ${row("No. Lot", l.lot ? e(l.lot) : ask)}${row(T("地契", "Tenure"), l.tenure ? e(l.tenure) : ask)}
+      ${row("Convert", `<b style="color:${CONV[l.converted][2]}">${convTxt(l)}</b>`)}${row(T("现在的地", "Land now"), l.agri ? "Agriculture" : "")}${row("Zoning", e(l.zoning))}</table>
+      ${l.info.length ? `<div class="lot-h">Additional info</div><ul>${l.info.map(x => `<li>${e(x)}</li>`).join("")}</ul>` : ""}
+      ${l.mylotAc ? `<p class="small muted">${T(`地图标出的 lot 共 ${l.mylotAc} ac，sheet 写 ${e(l.size)}，请核对。`, `The lots outlined total ${l.mylotAc} ac; the sheet says ${e(l.size)}. Please check.`)}</p>` : ""}
+      ${l.pos ? `<iframe class="land-g" title="Google Maps" loading="lazy" src="https://maps.google.com/maps?q=${l.pos}&t=k&z=16&output=embed"></iframe>
+        <p>${l.url ? `<a class="btn ghost sm" href="${e(l.url)}" target="_blank" rel="noopener">📍 Google Maps</a> ` : ""}<a class="btn ghost sm" href="https://waze.com/ul?ll=${l.pos}&navigate=yes" target="_blank" rel="noopener">Waze</a></p>`
+        : `<p class="muted">${T("Sheet 里没有位置链接。", "The sheet has no location link.")}</p>`}`;
+    $("#llot").innerHTML = "";
+    one(true);
+    if (!map || !l.pos) return;
+    if (l.shapes.length) map.fitBounds(l.shapes.flatMap(s => s.ring), { maxZoom: 18, padding: [40, 40], animate: false }); else map.setView(l.pos, 17, { animate: false });
+    show(L.latLng(l.pos));
+  };
+  $("#lback").onclick = () => one(false);
+  if (map) {
+    satLayers(map);
+    show = lotOnClick(map, $("#llot"));
+    map.on("click", () => { $("#ldeal").innerHTML = ""; one(true); });   // any other spot: only its MyLot / iPlan info
+    group = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 45, showCoverageOnHover: false, disableClusteringAtZoom: 15 }) : L.layerGroup();
+    map.addLayer(group);
+    lands.filter(l => l.pos).forEach(l => {
+      const color = CONV[l.converted][2];
+      const pin = L.marker(l.pos, { title: `${l.area} ${l.lot}`, icon: L.divIcon({ className: "", iconSize: [0, 0],
+        html: `<span class="land-pin" style="background:${color}">${e(landPsf(l) || landTotal(l) || T("价钱待问", "Ask price"))}</span>` }) }).on("click", () => open(l));
+      marks[l.id] = { pin, lots: L.layerGroup(l.shapes.map(s => L.polygon(s.ring, { color: "#ffe600", weight: 3, fillColor: color, fillOpacity: 0.35, bubblingMouseEvents: false }).on("click", () => open(l)))) };
+    });
+  }
+  const draw = fit => {
+    const q = $("#lq").value.trim().toLowerCase(), c = $("#lconv").value, t = $("#lten").value;
+    const rows = lands.filter(l => (!q || `${l.area} ${l.lot}`.toLowerCase().includes(q)) && (c === "all" || l.converted === c) && (!t || l.tenure.toLowerCase().startsWith(t)));
+    $("#lcount").textContent = T(`${rows.length} 块地`, `${rows.length} plots`);
+    $("#llist").innerHTML = rows.map(l => `<button type="button" class="land-c" data-id="${l.id}"><b>${e(l.area)}</b>${l.lot ? ` <span class="small">Lot ${e(l.lot)}</span>` : ""}
+      <span class="land-p">${e(landAsk(l))}${landTotal(l) && !/mil/i.test(l.price) ? ` <span class="small muted">${landTotal(l)}</span>` : ""}</span>
+      <span class="small">${e(l.size)} · ${l.tenure ? e(l.tenure) : T("地契待确认", "Tenure to confirm")} · <span style="color:${CONV[l.converted][2]}">${convTxt(l)}</span></span></button>`).join("")
+      || `<p class="muted">${T("找不到。", "Nothing found.")}</p>`;
+    document.querySelectorAll(".land-c").forEach(b => b.onclick = () => open(lands.find(l => l.id === +b.dataset.id)));
+    if (!map) return;
+    group.clearLayers();
+    Object.values(marks).forEach(m => m.lots.remove());
+    const on = rows.filter(l => marks[l.id]);
+    on.forEach(l => { group.addLayer(marks[l.id].pin); marks[l.id].lots.addTo(map); });
+    if (fit && on.length) map.fitBounds(on.map(l => l.pos), { padding: [40, 40], maxZoom: 15, animate: false });   // Leaflet drops a move asked for during a zoom animation
+  };
+  ["lq", "lconv", "lten"].forEach(id => $("#" + id).addEventListener("input", () => draw(true)));
+  draw(true);
+}
 // Satellite (Esri, with road and place names) by default, street map as the other choice
 function satLayers(map) {
   const esri = "https://server.arcgisonline.com/ArcGIS/rest/services/";
@@ -493,6 +569,7 @@ const routes = [
   [/^#\/p\/([^/?]+)$/, viewProject, "approved"],
   [/^#\/proposal\/([^/?]+)$/, viewProposal, "approved"],
   [/^#\/map$/, viewLotMap, "approved"],
+  [/^#\/land$/, viewLand, "approved"],
   ...(SHOW_COMPARE ? [[/^#\/compare(?:\/([^/?]+))?$/, viewCompare, "approved"]] : []),
   [/^#\/admin\/upload$/, viewUpload, "admin"],
   [/^#\/admin\/review\/(\d+)$/, viewReview, "admin"],
