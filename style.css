@@ -380,3 +380,13 @@ body.pdfmake .pp [contenteditable]:hover { outline: 0; }
 .lot-wrap.land { grid-template-columns: minmax(0, 1fr) 380px; }
 @media (max-width: 900px) { .lot-wrap.land { grid-template-columns: minmax(0, 1fr); } }
 #lang { white-space: nowrap; }
+
+/* Zoning colours: key at the bottom left of the map */
+.zone-key { background: rgba(255,255,255,.93); border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.3; display: grid; grid-template-columns: auto auto; gap: 4px 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3); color: #1c2430; }
+.zone-key span { display: flex; align-items: center; gap: 6px; }
+.zone-key i { width: 14px; height: 14px; border: 1px solid #8886; border-radius: 3px; flex: none; }
+.zone-key p { display: none; grid-column: 1 / -1; margin: 0; font-weight: 700; color: #b3401f; }
+.zone-key.far p { display: block; }
+@media (max-width: 600px) { .zone-key { font-size: 11px; padding: 6px 8px; gap: 2px 8px; } }
+.leaflet-control-layers label > span { display: flex; align-items: center; gap: 6px; }
+.leaflet-control-layers label input { width: auto; margin: 0; }

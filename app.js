@@ -562,8 +562,28 @@ function satLayers(map) {
     L.tileLayer(esri + "Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19 })]).addTo(map);
   const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
-  L.control.layers({ Satellite: sat, Map: osm }, null, { collapsed: false, position: "topright" }).addTo(map);
+  // Zoning colours (Aden, 30/12/2026): PLANMalaysia iPlan's own map over the satellite, all Peninsula states
+  const zone = L.tileLayer.wms("https://iplan.planmalaysia.gov.my/geopro/iplan/wms", { version: "1.1.1", format: "image/png", transparent: true,
+    layers: ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "14", "16"].map(s => "iplan:gunatanah_zoning_" + s).join(","),
+    minZoom: 13, maxZoom: 19, tileSize: 512, opacity: 0.55, zIndex: 5, attribution: "iPlan · PLANMalaysia" });   // iPlan needs 10-20 s per picture when zoomed out further
+  const key = L.control({ position: "bottomleft" });
+  key.onAdd = () => {
+    const d = L.DomUtil.create("div", "zone-key");
+    d.innerHTML = `<p>${T("放大地图才会显示颜色", "Zoom in to see the colours")}</p>` + ZONES.map(([c, zh, en]) => `<span><i style="background:${c}"></i>${T(zh, en)}</span>`).join("");
+    L.DomEvent.disableClickPropagation(d);
+    return d;
+  };
+  const hint = () => key.getContainer()?.classList.toggle("far", map.getZoom() < zone.options.minZoom);
+  zone.on("add", () => { key.addTo(map); hint(); }).on("remove", () => key.remove());
+  map.on("zoomend", hint);
+  const box = L.control.layers({ Satellite: sat, Map: osm }, { [T("Zoning 颜色", "Zoning colours")]: zone }, { collapsed: false, position: "topright" });
+  box._checkDisabledLayers = () => {};   // Leaflet greys the box out when zoomed out; the key says "zoom in" instead
+  box.addTo(map);
 }
+// iPlan's official colours for the main land uses
+const ZONES = [["#B57EDC", "工业", "Industrial"], ["#1F75FF", "商业", "Commercial"], ["#FFA17A", "住宅", "Residential"], ["#8A496B", "混合发展", "Mixed development"],
+  ["#93C572", "农业", "Agriculture"], ["#808000", "空地", "Vacant land"], ["#FF878C", "学校 / 政府设施", "Institution / community"], ["#ADFF2F", "休闲绿地", "Open space"],
+  ["#FFFF00", "道路 / 交通", "Road / transport"], ["#FFFFFF", "水电设施", "Utilities"], ["#00FFFF", "河 / 湖", "Water"], ["#228B22", "森林", "Forest"]];
 
 // ---------- router ----------
 const routes = [
