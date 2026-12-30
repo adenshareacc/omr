@@ -283,12 +283,15 @@ const ML = { token: "o9mKeWLY9y",
   states: { "01": "Johor", "02": "Kedah", "03": "Kelantan", "04": "Melaka", "05": "Negeri Sembilan", "06": "Pahang", "07": "Pulau Pinang",
     "08": "Perak", "09": "Perlis", "10": "Selangor", "11": "Terengganu", "14": "W.P. Kuala Lumpur", "15": "W.P. Labuan" } };
 async function mlGet(url, ms = 12000) {
-  const i = url.indexOf("/data/");   // MyLot sends the query Base64-encoded (the KL server rejects a plain one)
-  if (i > 0) url = url.slice(0, i) + "/data/?" + btoa(url.slice(i + 6));
+  // MyLot sends the query Base64-encoded (the KL server rejects a plain one)
+  url = url.replace(/\/(data|mdata-sql)\/(.+)$/, (_, p, q) => `/${p}/?${btoa(q)}`);
   const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms);
   try { const r = await fetch(url, { headers: { token: ML.token }, signal: ac.signal, credentials: "omit" }); if (!r.ok) throw new Error(r.status); return await r.json(); }
   finally { clearTimeout(tm); }
 }
+// Older lots not re-surveyed yet (purple on MyLot) are only on JUPEM's newer server.
+// shortcut: the other two layers stay on the older server, because the newer one has no Melaka and KL times out (30/12/2026); move them when it does
+const mlC3 = async (st, cols, where) => (await mlGet(`https://j2u.${ML.hosts[st]}.jupem.gov.my/mdata-sql/select/ekadas/CSRS.V_LOT_CCL_C3:${cols}?$geometryFormat=geojson&&${where}`))["CSRS.V_LOT_CCL_C3"] || [];
 const loadProj4 = () => window.proj4 ? Promise.resolve() : new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"),
   { src: "https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js", onload: ok, onerror: no })));
 // Lot sides from the JUPEM boundary (metres on the state grid): survey points along a straight side are merged into one side
@@ -330,9 +333,11 @@ async function lotLookup(lat, lng) {
   const lot = (async () => {
     if (!def || !host) return;   // Sabah / Sarawak are not in MyLot
     const [x, y] = proj4("EPSG:4326", def, [lng, lat]), d = 0.3;
-    const where = `SDO_RELATE(GEOLOC,UDB.MAKE_ENVELOPE(${(x - d).toFixed(3)},${(y - d).toFixed(3)},${(x + d).toFixed(3)},${(y + d).toFixed(3)}),'MASK=ANYINTERACT')='TRUE'`;
-    for (const [tb, label] of [["CSRS.NDCDBLOT", "NDCDB Lot"], ["CSRS.RELATIVE_NDCDBLOT", "Relative NDCDB Lot"]]) {
-      const row = ((await mlGet(`https://kom.${host}.jupem.gov.my/data/select/ekadas/${tb}:DAERAH,MUKIM,SEKSYEN,LOT,UPI,PA,GEOLOC?$geometryFormat=geojson&&${where}`))[tb] || [])[0];
+    const box = `UDB.MAKE_ENVELOPE(${(x - d).toFixed(3)},${(y - d).toFixed(3)},${(x + d).toFixed(3)},${(y + d).toFixed(3)})`, cols = "DAERAH,MUKIM,SEKSYEN,LOT,UPI,PA,GEOLOC";
+    const old = async tb => (await mlGet(`https://kom.${host}.jupem.gov.my/data/select/ekadas/${tb}:${cols}?$geometryFormat=geojson&&SDO_RELATE(GEOLOC,${box},'MASK=ANYINTERACT')='TRUE'`))[tb] || [];
+    for (const [label, get] of [["NDCDB Lot", () => old("CSRS.NDCDBLOT")], ["Relative NDCDB Lot", () => old("CSRS.RELATIVE_NDCDBLOT")],
+      ["C3 Lot", () => mlC3(st, cols, `$geomFunc(GEOLOC,'STIntersects(${box})=1')`)]]) {
+      const row = (await get())[0];
       if (!row) continue;
       Object.assign(r, { layer: label, daerah: row.DAERAH, mukim: row.MUKIM, seksyen: row.SEKSYEN, lot: row.LOT, upi: row.UPI, pa: row.PA });
       try { const g = row.GEOLOC.GeoJSON, c = g.type === "Polygon" ? g.coordinates[0] : g.coordinates[0][0];
@@ -431,11 +436,12 @@ async function lotSearch(text, map) {
     if (dae) break;
   }
   if (!dae) throw new Error("district");
-  const [rows, names] = await Promise.all([
+  const [rows, c3, names] = await Promise.all([
     mlGet(`${host}/data/select/ekadas/CSRS.NDCDBLOT:MUKIM,SEKSYEN,LOT,GEOLOC?$geometryFormat=geojson&&NEGERI='${st}'&&DAERAH='${dae}'&&LOT='${n}'`).then(j => j["CSRS.NDCDBLOT"] || []),
+    mlC3(st, "MUKIM,SEKSYEN,LOT,GEOLOC", `NEGERI='${st}'&&DAERAH='${dae}'&&LOT='${n}'`).catch(() => []),
     // this column order on purpose: JUPEM's cache serves the other order as a body browsers can't decode
     mlGet(`${host}/data/select/ekadas/CSRS.T_MUKIM:KETERANGAN,KODMUKIM?KODNEGERI='${st}'&&KODDAERAH='${dae}'`).then(j => Object.fromEntries((j["CSRS.T_MUKIM"] || []).map(m => [m.KODMUKIM, m.KETERANGAN]))).catch(() => ({})) ]);
-  return rows.map(r => {
+  return [...rows, ...c3].map(r => {
     const g = r.GEOLOC?.GeoJSON, ring = g ? (g.type === "Polygon" ? g.coordinates[0] : g.coordinates[0][0]) : [];
     const pts = ring.map(p => proj4(def, "EPSG:4326", p));
     const [lo, la] = pts.reduce((a, p) => [a[0] + p[0] / pts.length, a[1] + p[1] / pts.length], [0, 0]);
