@@ -502,6 +502,7 @@ async function viewLand() {
       ${row(T("面积", "Size"), e(l.size) + (l.ac ? ` <span class="muted">(${Math.round(l.ac * 43560).toLocaleString()} sf)</span>` : ""))}
       ${row("No. Lot", l.lot ? e(l.lot) : ask)}${row(T("地契", "Tenure"), l.tenure ? e(l.tenure) : ask)}
       ${row("Convert", `<b style="color:${CONV[l.converted][2]}">${convTxt(l)}</b>`)}${row(T("现在的地", "Land now"), l.agri ? "Agriculture" : "")}${row("Zoning", e(l.zoning))}</table>
+      ${l.pdf ? `<p id="lpdf" data-id="${l.id}"></p>` : ""}
       ${l.info.length ? `<div class="lot-h">Additional info</div><ul>${l.info.map(x => `<li>${e(x)}</li>`).join("")}</ul>` : ""}
       ${l.mylotAc ? `<p class="small muted">${T(`地图标出的 lot 共 ${l.mylotAc} ac，sheet 写 ${e(l.size)}，请核对。`, `The lots outlined total ${l.mylotAc} ac; the sheet says ${e(l.size)}. Please check.`)}</p>` : ""}
       ${l.pos ? `<iframe class="land-g" title="Google Maps" loading="lazy" src="https://maps.google.com/maps?q=${l.pos}&t=k&z=16&output=embed"></iframe>
@@ -509,6 +510,7 @@ async function viewLand() {
         : `<p class="muted">${T("Sheet 里没有位置链接。", "The sheet has no location link.")}</p>`}`;
     $("#llot").innerHTML = "";
     one(true);
+    if (l.pdf) signUrls([l.pdf]).then(u => { const p = $("#lpdf"); if (p?.dataset.id === String(l.id) && u[l.pdf]) p.innerHTML = `<a class="btn sm" href="${e(u[l.pdf])}" target="_blank" rel="noopener">📄 Proposal PDF</a>`; });
     if (!map || !l.pos) return;
     if (l.shapes.length) map.fitBounds(l.shapes.flatMap(s => s.ring), { maxZoom: 18, padding: [40, 40], animate: false }); else map.setView(l.pos, 17, { animate: false });
     show(L.latLng(l.pos));
