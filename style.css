@@ -372,6 +372,7 @@ body.pdfmake .pp [contenteditable]:hover { outline: 0; }
 .land-c > b + .small { display: inline; }
 .land-p { font-weight: 700; color: var(--brand); }
 .land-pin { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; color: #fff; font-weight: 700; font-size: 12px; border: 2px solid #fff; border-radius: 12px; padding: 1px 7px; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.txn-pin { background: #6a1b9a; }
 .land-g { width: 100%; height: 220px; border: 0; border-radius: 8px; margin-top: 8px; }
 .land-w { background: #fdecec; border-radius: 6px; padding: 6px 10px; }
 #ldeal h2 { margin: 10px 0 4px; }

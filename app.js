@@ -384,6 +384,43 @@ function lotHtml(r) {
       <a href="https://mylot.jupem.gov.my/" target="_blank" rel="noopener">MyLot</a></div>
     <p class="small muted">${T("资料来自 JUPEM 和 PLANMalaysia，只供参考，请以地契和规划准证为准。", "From JUPEM and PLANMalaysia, for reference only; the land title and planning permission prevail.")}</p></div>`;
 }
+// Past sales (Aden, 02/01/2027): every lot looked up in JPPH / chdatabase. files/txns.json comes from tools/txns.json;
+// it never holds buyer or seller names, because every approved agent can read it.
+let txnLots = null;
+async function loadTxns() {
+  if (txnLots) return txnLots;
+  const res = await sb.storage.from("docs").download("files/txns.json");
+  if (res.error) return [];   // the map still works without it
+  return txnLots = JSON.parse(await res.data.text()).lots;
+}
+const NEAR_KM = 3;
+const km = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180)) * 111.2;
+const txnPsf = s => s.psf ? `RM ${+s.psf.toFixed(1)} psf` : T("几张地契的总价", "price covers several titles");
+const txnTag = l => l.sales ? `${l.sales[0].psf ? `RM${Math.round(l.sales[0].psf)} psf` : rm(l.sales[0].rm)} · ${l.sales[0].d.slice(0, 4)}` : T("没有成交记录", "No sale found");
+function txnHtml(r, lots) {
+  const own = lots.find(l => l.upi === r.upi), here = [r.lat, r.lng];
+  const near = lots.filter(l => l !== own && l.sales).map(l => ({ l, d: km(here, l.pos) })).filter(x => x.d <= NEAR_KM).sort((a, b) => a.d - b.d).slice(0, 8);
+    const row = (k, v) => v ? `<tr><th>${k}</th><td>${e(v)}</td></tr>` : "";
+  return [own ? `<div class="lot-h">${T("这块地的成交记录", "Past sales of this lot")} · JPPH</div>
+    <table>${row("Title No.", own.title)}${row(T("地契", "Tenure"), own.tenure)}${row(T("类别", "Category"), own.use)}${row(T("地址", "Address"), own.place)}</table>
+    ${own.sales ? `<table><tr><th>${T("日期", "Date")}</th><th>${T("成交价", "Price")}</th><th>psf</th></tr>${own.sales.map(s => `<tr><td>${e(s.d)}</td>
+      <td><b>${rm(s.rm)}</b>${s.share ? ` <span class="small muted">(${T("股份", "share")} ${e(s.share)})</span>` : ""}</td><td>${txnPsf(s)}</td></tr>`).join("")}</table>` : ""}
+    ${own.note ? `<p class="small muted">${e(own.note)}</p>` : ""}` : "",
+  near.length ? `<div class="lotpop"><div class="lot-h">${T(`附近 ${NEAR_KM} km 查过的成交`, `Sales found within ${NEAR_KM} km`)}</div>${near.map(({ l, d }) => `<button type="button" class="land-c" data-txn="${e(l.upi)}">
+      <b>Lot ${e(l.lot)}</b> <span class="small">${d.toFixed(1)} km${l.use ? ` · ${e(l.use)}` : ""}</span><span class="land-p">${rm(l.sales[0].rm)} · ${txnPsf(l.sales[0])}</span>
+      <span class="small">${e(l.sales[0].d)} · ${(l.sf / 43560).toFixed(2)} ac${l.place ? ` · ${e(l.place)}` : ""}</span></button>`).join("")}
+    <p class="small muted">${T("psf 以地的面积算；有建筑物的地会偏高。卖股份的已换算成整块地。", "psf is on land area, so lots with buildings look higher. Part-share sales are scaled to the whole lot.")}</p></div>` : ""];
+}
+// Purple pins: one per lot in txns.json; `on` = shown from the start
+async function txnPins(map, show, on) {
+  const lots = await loadTxns();
+  if (map !== listMap || !lots.length) return;
+  const g = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 50, showCoverageOnHover: false, disableClusteringAtZoom: 16 }) : L.layerGroup();
+  lots.forEach(l => g.addLayer(L.marker(l.pos, { title: `Lot ${l.lot}`, icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<span class="land-pin txn-pin">${txnTag(l)}</span>` }) })
+    .on("click", () => show(L.latLng(l.pos)))));
+  map.layerBox.addOverlay(g, T("成交记录", "Past sales"));
+  if (on) g.addTo(map);
+}
 function lotOnClick(map, side) {   // side: the panel next to the map that shows the lot's info
   let shape = null, sides = [], asked = 0;
   const tags = L.layerGroup().addTo(map);
@@ -407,6 +444,13 @@ function lotOnClick(map, side) {   // side: the panel next to the map that shows
     if (n !== asked || map !== listMap) return;   // another spot was clicked, or the page was left
     side.innerHTML = lotHtml(r);
     side.scrollTop = 0;
+    loadTxns().then(lots => {
+      if (n !== asked || map !== listMap) return;
+      const [own, near] = txnHtml(r, lots);
+      side.querySelector(".lotpop table")?.insertAdjacentHTML("afterend", own);   // right under the lot number
+      side.insertAdjacentHTML("beforeend", near);
+      side.querySelectorAll("[data-txn]").forEach(b => b.onclick = () => { const l = lots.find(x => x.upi === b.dataset.txn); map.setView(l.pos, 17, { animate: false }); show(L.latLng(l.pos)); });
+    });
     if (r.ring) L.polygon(r.ring, { color: "#c0392b", weight: 2, fillOpacity: 0.12, interactive: false }).addTo(shape);
     sides = r.sides || []; drawTags();
   };
@@ -461,6 +505,7 @@ function viewLotMap() {
   listMap = L.map("lotmap", { scrollWheelZoom: true }).setView([3.05, 101.55], 11);   // listMap: route() removes it on leaving
   satLayers(listMap);
   const show = lotOnClick(listMap, $("#lside")), box = $("#lsr");
+  txnPins(listMap, show, true);
   $("#lsf").onsubmit = async ev => {
     ev.preventDefault();
     const map = listMap, q = $("#lsq").value;
@@ -525,6 +570,7 @@ async function viewLand() {
   if (map) {
     satLayers(map);
     show = lotOnClick(map, $("#llot"));
+    txnPins(map, ll => { $("#ldeal").innerHTML = ""; one(true); show(ll); }, false);
     map.on("click", () => { $("#ldeal").innerHTML = ""; one(true); });   // any other spot: only its MyLot / iPlan info
     group = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 45, showCoverageOnHover: false, disableClusteringAtZoom: 15 }) : L.layerGroup();
     map.addLayer(group);
@@ -578,7 +624,7 @@ function satLayers(map) {
   map.on("zoomend", hint);
   const box = L.control.layers({ Satellite: sat, Map: osm }, { [T("Zoning 颜色", "Zoning colours")]: zone }, { collapsed: false, position: "topright" });
   box._checkDisabledLayers = () => {};   // Leaflet greys the box out when zoomed out; the key says "zoom in" instead
-  box.addTo(map);
+  map.layerBox = box.addTo(map);
 }
 // iPlan's official colours for the main land uses
 const ZONES = [["#B57EDC", "工业", "Industrial"], ["#1F75FF", "商业", "Commercial"], ["#FFA17A", "住宅", "Residential"], ["#8A496B", "混合发展", "Mixed development"],
