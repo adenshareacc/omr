@@ -385,7 +385,7 @@ function lotHtml(r) {
     <p class="small muted">${T("资料来自 JUPEM 和 PLANMalaysia，只供参考，请以地契和规划准证为准。", "From JUPEM and PLANMalaysia, for reference only; the land title and planning permission prevail.")}</p></div>`;
 }
 // Past sales (Aden, 02/01/2027): every lot looked up in JPPH / chdatabase. files/txns.json comes from tools/txns.json;
-// it never holds buyer or seller names, because every approved agent can read it.
+// the newest sale with names carries sl / by (seller / buyer, Aden 02/01/2027); every approved agent can read it.
 let txnLots = null;
 async function loadTxns() {
   if (txnLots) return txnLots;
@@ -398,13 +398,14 @@ const km = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Mat
 const txnPsf = s => s.psf ? `RM ${+s.psf.toFixed(1)} psf` : T("几张地契的总价", "price covers several titles");
 const txnTag = l => l.sales ? `${l.sales[0].psf ? `RM${Math.round(l.sales[0].psf)} psf` : rm(l.sales[0].rm)} · ${l.sales[0].d.slice(0, 4)}` : T("没有成交记录", "No sale found");
 function txnHtml(r, lots) {
-  const own = lots.find(l => l.upi === r.upi), here = [r.lat, r.lng];
+  const own = lots.find(l => l.box   // box [S, W, N, E]: a lot JUPEM does not have, e.g. Lot 6547 Kapar
+    ? r.lat >= l.box[0] && r.lng >= l.box[1] && r.lat <= l.box[2] && r.lng <= l.box[3] : l.upi === r.upi), here = [r.lat, r.lng];
   const near = lots.filter(l => l !== own && l.sales).map(l => ({ l, d: km(here, l.pos) })).filter(x => x.d <= NEAR_KM).sort((a, b) => a.d - b.d).slice(0, 8);
     const row = (k, v) => v ? `<tr><th>${k}</th><td>${e(v)}</td></tr>` : "";
   return [own ? `<div class="lot-h">${T("这块地的成交记录", "Past sales of this lot")} · JPPH</div>
-    <table>${row("Title No.", own.title)}${row(T("地契", "Tenure"), own.tenure)}${row(T("类别", "Category"), own.use)}${row(T("地址", "Address"), own.place)}</table>
+    <table>${own.box ? row("No. Lot", own.lot) : ""}${row("Title No.", own.title)}${row(T("地契", "Tenure"), own.tenure)}${row(T("类别", "Category"), own.use)}${row(T("地址", "Address"), own.place)}</table>
     ${own.sales ? `<table><tr><th>${T("日期", "Date")}</th><th>${T("成交价", "Price")}</th><th>psf</th></tr>${own.sales.map(s => `<tr><td>${e(s.d)}</td>
-      <td><b>${rm(s.rm)}</b>${s.share ? ` <span class="small muted">(${T("股份", "share")} ${e(s.share)})</span>` : ""}</td><td>${txnPsf(s)}</td></tr>`).join("")}</table>` : ""}
+      <td><b>${rm(s.rm)}</b>${s.share ? ` <span class="small muted">(${T("股份", "share")} ${e(s.share)})</span>` : ""}</td><td>${txnPsf(s)}</td></tr>${s.by ? `<tr><td colspan="3" class="small">${T("卖家", "Seller")}: <b>${e(s.sl)}</b><br>${T("买家", "Buyer")}: <b>${e(s.by)}</b></td></tr>` : ""}`).join("")}</table>` : ""}
     ${own.note ? `<p class="small muted">${e(own.note)}</p>` : ""}` : "",
   near.length ? `<div class="lotpop"><div class="lot-h">${T(`附近 ${NEAR_KM} km 查过的成交`, `Sales found within ${NEAR_KM} km`)}</div>${near.map(({ l, d }) => `<button type="button" class="land-c" data-txn="${e(l.upi)}">
       <b>Lot ${e(l.lot)}</b> <span class="small">${d.toFixed(1)} km${l.use ? ` · ${e(l.use)}` : ""}</span><span class="land-p">${rm(l.sales[0].rm)} · ${txnPsf(l.sales[0])}</span>
@@ -447,7 +448,8 @@ function lotOnClick(map, side, sales) {   // side: the panel next to the map tha
     if (sales) loadTxns().then(lots => {
       if (n !== asked || map !== listMap) return;
       const [own, near] = txnHtml(r, lots);
-      side.querySelector(".lotpop table")?.insertAdjacentHTML("afterend", own);   // right under the lot number
+      if (r.upi) side.querySelector(".lotpop table")?.insertAdjacentHTML("afterend", own);   // right under the lot number
+      else (side.querySelector(".lot-h") || side.lastElementChild).insertAdjacentHTML("beforebegin", own);
       side.insertAdjacentHTML("beforeend", near);
       side.querySelectorAll("[data-txn]").forEach(b => b.onclick = () => { const l = lots.find(x => x.upi === b.dataset.txn); map.setView(l.pos, 17, { animate: false }); show(L.latLng(l.pos)); });
     });
