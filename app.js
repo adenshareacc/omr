@@ -247,14 +247,43 @@ async function loadMe() {
   me = { user: session.user, profile: profile || { status: "pending", role: "agent", name: "" } };
 }
 
+// Left menu (Aden, 2/1/2027): open or folded away. A computer remembers the choice; a phone starts folded.
+const phoneMenu = matchMedia("(max-width: 900px)");
+let menuOpen = !phoneMenu.matches;
+try { if (!phoneMenu.matches) menuOpen = localStorage.getItem("menu") !== "closed"; } catch { /* storage blocked */ }
+function setMenu(open) {
+  menuOpen = open;
+  try { if (!phoneMenu.matches) localStorage.setItem("menu", open ? "open" : "closed"); } catch { /* storage blocked */ }
+  showMenu();
+  dispatchEvent(new Event("resize"));   // maps and the project list measure the page again
+}
+function showMenu() {
+  const on = me?.profile?.status === "approved";
+  document.body.classList.toggle("has-menu", on);
+  document.body.classList.toggle("menu-open", on && menuOpen);
+  let btn = $("#menu-btn");
+  if (!btn) {
+    $("header.top .wrap").insertAdjacentHTML("afterbegin", `<button id="menu-btn" aria-controls="nav"></button>`);
+    document.body.insertAdjacentHTML("beforeend", `<div id="menu-shade"></div>`);
+    btn = $("#menu-btn");
+    btn.onclick = () => setMenu(!menuOpen);
+    $("#menu-shade").onclick = () => setMenu(false);
+    document.addEventListener("keydown", ev => { if (ev.key === "Escape" && phoneMenu.matches && menuOpen) setMenu(false); });
+    phoneMenu.addEventListener("change", () => setMenu(!phoneMenu.matches));
+    $("#nav").addEventListener("click", ev => { if (phoneMenu.matches && ev.target.closest("a:not(.lang)")) setMenu(false); });
+  }
+  btn.setAttribute("aria-expanded", String(menuOpen));
+  btn.textContent = menuOpen ? T("« 收起", "« Hide") : T("☰ 菜单", "☰ Menu");
+}
+
 function renderNav() {
   const r = location.hash;
   const link = (href, label) => `<a href="${href}" class="${r.startsWith(href) ? "active" : ""}">${label}</a>`;
   let html = "";
   if (me && me.profile.status === "approved") {
     html += link("#/projects", "Projects") + link("#/map", T("地段地图", "Map")) + link("#/land", "Land Deal") + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
-    if (isAdmin()) html += link("#/admin/upload", "上传资料") + link("#/admin/users", "Agents") + (SHOW_COMPARE ? link("#/admin/comparables", "成交记录") : "");
-    html += link("#/me", T("我的资料", "My profile")) + `<a href="#/logout">${T("登出", "Log out")}</a>`;
+    if (isAdmin()) html += `<b class="menu-head">${T("管理员", "Admin")}</b>` + link("#/admin/upload", "上传资料") + link("#/admin/blast", "群发") + link("#/admin/users", "Agents") + (SHOW_COMPARE ? link("#/admin/comparables", "成交记录") : "");
+    html += `<b class="menu-head">${T("账号", "Account")}</b>` + link("#/me", T("我的资料", "My profile")) + `<a href="#/logout">${T("登出", "Log out")}</a>`;
   } else if (me) {
     html += `<a href="#/logout">${T("登出", "Log out")}</a>`;
   } else {
@@ -262,6 +291,7 @@ function renderNav() {
   }
   html += `<a href="#" id="lang" class="lang">${lang === "en" ? "中文" : "EN"}</a>`;
   $("#nav").innerHTML = html;
+  showMenu();
 }
 
 // ---------- 地段 lookup (Aden, 18/12/2026): click the map → JUPEM MyLot lot + PLANMalaysia iPlan zoning ----------
@@ -649,6 +679,7 @@ const routes = [
   [/^#\/admin\/upload$/, viewUpload, "admin"],
   [/^#\/admin\/review\/(\d+)$/, viewReview, "admin"],
   [/^#\/admin\/users$/, viewUsers, "admin"],
+  [/^#\/admin\/blast(?:\/([^/?]+))?$/, viewBlast, "admin"],
   ...(SHOW_COMPARE ? [[/^#\/admin\/comparables$/, viewComparables, "admin"]] : []),
   [/^#\/admin\/edit\/([^/?]+)$/, viewEdit, "admin"],
   [/^#\/admin\/new$/, () => viewEdit(null), "admin"],
@@ -1124,6 +1155,7 @@ async function viewProject(slug) {
   <aside class="side"><div class="card">
     <h2>${T("快速操作", "Quick actions")}</h2>
     ${blast ? `<button class="btn ok" data-copy>${T("复制 Blasting", "Copy blasting")}</button>` : ""}
+    ${blast && isAdmin() ? `<a class="btn ghost" href="#/admin/blast/${encodeURIComponent(p.slug)}">WhatsApp 群发</a>` : ""}
     <a class="btn ghost" href="#/proposal/${encodeURIComponent(p.slug)}">📄 ${T("客户 Proposal（PDF）", "Customer proposal (PDF)")}</a>
     ${SHOW_COMPARE ? `<a class="btn ghost" href="#/compare/${encodeURIComponent(p.slug)}">📊 周边价格对比</a>` : ""}
     ${geo || p.location_url ? `<a class="btn ghost" href="${e(mapsLink(p))}" target="_blank" rel="noopener">📍 Google Maps</a>` : ""}
@@ -1660,6 +1692,31 @@ async function viewReview(id) {
   if ($("#all-no")) $("#all-no").onclick = () => decide(ordered, false);
   document.querySelectorAll("[data-ok]").forEach(b => b.onclick = () => decide([+b.dataset.ok], true));
   document.querySelectorAll("[data-no]").forEach(b => b.onclick = () => decide([+b.dataset.no], false));
+}
+
+// ---------- admin: WhatsApp blasting (Aden, 2/1/2027) ----------
+// Sapa runs on Aden's Mac (Desktop/Claude Code/smart-blast). Customer numbers stay there; this page only shows it.
+const SAPA = "http://localhost:4646/";
+async function viewBlast(slug) {
+  let src = SAPA;
+  if (slug) {
+    const res = await sb.from("projects").select("*").eq("slug", slug).single();
+    check(res, "读取 project ");
+    src += "#new=" + encodeURIComponent(JSON.stringify({ name: res.data.name, text: composeBlast(res.data) }));
+  }
+  const up = await fetch(SAPA, { mode: "no-cors", cache: "no-store" }).then(() => true, () => false);
+  if (!/^#\/admin\/blast/.test(location.hash)) return;
+  if (!up) {
+    render(`<div class="card"><h1>WhatsApp 群发</h1><p>现在连不到 Sapa。</p>
+      <ol><li>要用装了 Sapa 的那台 Mac，手机和别的电脑打不开。</li>
+      <li>在 Mac 打开 <b>Desktop › Claude Code › smart-blast</b>，双击「启动 Sapa.command」。</li>
+      <li>用 Chrome。如果 Chrome 问可不可以连接这台电脑上的程序，按「允许」。</li></ol>
+      <button class="btn" id="again">再试一次</button> <a class="btn ghost" href="${e(src)}" target="_blank" rel="noopener">在新窗口打开</a></div>`);
+    $("#again").onclick = route;
+    return;
+  }
+  render(`<p class="small muted">只有管理员看得到这一页，只能在这台 Mac 上用。<a href="${e(src)}" target="_blank" rel="noopener">在新窗口打开</a></p>
+    <iframe title="Sapa WhatsApp 群发" src="${e(src)}" allow="local-network-access; loopback-network" style="display:block;width:100%;height:calc(100vh - 150px);min-height:600px;border:1px solid var(--line);border-radius:var(--radius);background:#fff"></iframe>`);
 }
 
 // ---------- admin: users ----------

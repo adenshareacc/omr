@@ -393,3 +393,24 @@ body.pdfmake .pp [contenteditable]:hover { outline: 0; }
 @media (max-width: 600px) { .zone-key { font-size: 11px; padding: 6px 8px; gap: 2px 8px; } }
 .leaflet-control-layers label > span { display: flex; align-items: center; gap: 6px; }
 .leaflet-control-layers label input { width: auto; margin: 0; }
+
+/* left menu, for people who are logged in */
+#menu-btn, #menu-shade { display: none; }
+body.has-menu #menu-btn { display: block; background: transparent; color: #fff; border: 1px solid rgba(255,255,255,.5); border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+body.has-menu #menu-btn:hover { background: rgba(255,255,255,.12); }
+body.has-menu header.top .wrap { max-width: none; }
+body.has-menu #nav { display: none; position: fixed; z-index: 1200; top: 0; bottom: 0; left: 0; width: 200px; padding: 18px 12px; overflow-y: auto; background: var(--card); border-right: 1px solid var(--line); }
+body.menu-open #nav { display: flex; flex-direction: column; gap: 2px; }
+body.has-menu #nav a { color: var(--ink); margin: 0; padding: 9px 12px; border-radius: 6px; font-size: 15px; opacity: 1; }
+body.has-menu #nav a:hover { background: var(--bg); }
+body.has-menu #nav a.active { background: var(--brand); color: #fff; text-decoration: none; }
+body.has-menu #nav a.lang { align-self: flex-start; margin: 10px 0 0 12px; padding: 3px 12px; border-color: var(--line); }
+.menu-head { font-size: 13px; color: var(--muted); font-weight: 600; padding: 16px 12px 4px; }
+@media screen and (min-width: 901px) {
+  body.menu-open:not(.pdfmake) { padding-left: 200px; }
+}
+@media (max-width: 900px) {
+  body.has-menu #nav { width: min(260px, 80vw); }
+  body.menu-open #menu-shade { display: block; position: fixed; inset: 0; z-index: 1190; background: rgba(24,32,43,.45); }
+}
+@media print { body.has-menu #nav, #menu-shade { display: none !important; } }
