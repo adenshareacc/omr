@@ -415,7 +415,8 @@ function txnHtml(r, lots) {
 async function txnPins(map, show) {
   const lots = await loadTxns();
   if (map !== listMap || !lots.length) return;
-  const g = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 50, showCoverageOnHover: false, disableClusteringAtZoom: 16 }) : L.layerGroup();
+  const g = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 50, showCoverageOnHover: false, disableClusteringAtZoom: 16,
+    iconCreateFunction: c => L.divIcon({ html: `<div><span>${c.getChildCount()}</span></div>`, className: "marker-cluster marker-cluster-small txn-cluster", iconSize: L.point(40, 40) }) }) : L.layerGroup();
   lots.forEach(l => g.addLayer(L.marker(l.pos, { title: `Lot ${l.lot}`, icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<span class="land-pin txn-pin">${txnTag(l)}</span>` }) })
     .on("click", () => show(L.latLng(l.pos)))));
   map.layerBox.addOverlay(g.addTo(map), T("成交记录", "Past sales"));
