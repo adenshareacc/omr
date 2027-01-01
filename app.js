@@ -281,8 +281,8 @@ function renderNav() {
   const link = (href, label) => `<a href="${href}" class="${r.startsWith(href) ? "active" : ""}">${label}</a>`;
   let html = "";
   if (me && me.profile.status === "approved") {
-    html += link("#/projects", "Projects") + link("#/map", T("地段地图", "Map")) + link("#/land", "Land Deal") + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
-    if (isAdmin()) html += `<b class="menu-head">${T("管理员", "Admin")}</b>` + link("#/admin/upload", "上传资料") + link("#/admin/blast", "群发") + link("#/admin/users", "Agents") + (SHOW_COMPARE ? link("#/admin/comparables", "成交记录") : "");
+    html += link("#/projects", "Projects") + link("#/map", T("地段地图", "Map")) + link("#/land", "Land Deal") + link("#/blast", T("WhatsApp 群发", "WhatsApp blast")) + (SHOW_COMPARE ? link("#/compare", "价格对比") : "");
+    if (isAdmin()) html += `<b class="menu-head">${T("管理员", "Admin")}</b>` + link("#/admin/upload", "上传资料") + link("#/admin/users", "Agents") + (SHOW_COMPARE ? link("#/admin/comparables", "成交记录") : "");
     html += `<b class="menu-head">${T("账号", "Account")}</b>` + link("#/me", T("我的资料", "My profile")) + `<a href="#/logout">${T("登出", "Log out")}</a>`;
   } else if (me) {
     html += `<a href="#/logout">${T("登出", "Log out")}</a>`;
@@ -679,7 +679,7 @@ const routes = [
   [/^#\/admin\/upload$/, viewUpload, "admin"],
   [/^#\/admin\/review\/(\d+)$/, viewReview, "admin"],
   [/^#\/admin\/users$/, viewUsers, "admin"],
-  [/^#\/admin\/blast(?:\/([^/?]+))?$/, viewBlast, "admin"],
+  [/^#\/blast(?:\/([^/?]+))?$/, viewBlast, "approved"],
   ...(SHOW_COMPARE ? [[/^#\/admin\/comparables$/, viewComparables, "admin"]] : []),
   [/^#\/admin\/edit\/([^/?]+)$/, viewEdit, "admin"],
   [/^#\/admin\/new$/, () => viewEdit(null), "admin"],
@@ -1155,7 +1155,7 @@ async function viewProject(slug) {
   <aside class="side"><div class="card">
     <h2>${T("快速操作", "Quick actions")}</h2>
     ${blast ? `<button class="btn ok" data-copy>${T("复制 Blasting", "Copy blasting")}</button>` : ""}
-    ${blast && isAdmin() ? `<a class="btn ghost" href="#/admin/blast/${encodeURIComponent(p.slug)}">WhatsApp 群发</a>` : ""}
+    ${blast ? `<a class="btn ghost" href="#/blast/${encodeURIComponent(p.slug)}">${T("WhatsApp 群发", "WhatsApp blast")}</a>` : ""}
     <a class="btn ghost" href="#/proposal/${encodeURIComponent(p.slug)}">📄 ${T("客户 Proposal（PDF）", "Customer proposal (PDF)")}</a>
     ${SHOW_COMPARE ? `<a class="btn ghost" href="#/compare/${encodeURIComponent(p.slug)}">📊 周边价格对比</a>` : ""}
     ${geo || p.location_url ? `<a class="btn ghost" href="${e(mapsLink(p))}" target="_blank" rel="noopener">📍 Google Maps</a>` : ""}
@@ -1694,8 +1694,9 @@ async function viewReview(id) {
   document.querySelectorAll("[data-no]").forEach(b => b.onclick = () => decide([+b.dataset.no], false));
 }
 
-// ---------- admin: WhatsApp blasting (Aden, 2/1/2027) ----------
-// Sapa runs on Aden's Mac (Desktop/Claude Code/smart-blast). Customer numbers stay there; this page only shows it.
+// ---------- WhatsApp blasting (Aden, 2/1/2027) ----------
+// Every agent runs Sapa on their own computer, so WhatsApp, customers and records never mix; this page only shows it.
+// Source: Desktop/Claude Code/smart-blast. installer/build.sh makes the files/sapa.zip that agents install.
 const SAPA = "http://localhost:4646/";
 async function viewBlast(slug) {
   let src = SAPA;
@@ -1705,18 +1706,39 @@ async function viewBlast(slug) {
     src += "#new=" + encodeURIComponent(JSON.stringify({ name: res.data.name, text: composeBlast(res.data) }));
   }
   const up = await fetch(SAPA, { mode: "no-cors", cache: "no-store" }).then(() => true, () => false);
-  if (!/^#\/admin\/blast/.test(location.hash)) return;
-  if (!up) {
-    render(`<div class="card"><h1>WhatsApp 群发</h1><p>现在连不到 Sapa。</p>
-      <ol><li>要用装了 Sapa 的那台 Mac，手机和别的电脑打不开。</li>
-      <li>在 Mac 打开 <b>Desktop › Claude Code › smart-blast</b>，双击「启动 Sapa.command」。</li>
-      <li>用 Chrome。如果 Chrome 问可不可以连接这台电脑上的程序，按「允许」。</li></ol>
-      <button class="btn" id="again">再试一次</button> <a class="btn ghost" href="${e(src)}" target="_blank" rel="noopener">在新窗口打开</a></div>`);
-    $("#again").onclick = route;
+  if (!/^#\/blast/.test(location.hash)) return;
+  const title = T("WhatsApp 群发", "WhatsApp blast"), newTab = `<a href="${e(src)}" target="_blank" rel="noopener">${T("在新窗口打开", "Open in a new window")}</a>`;
+  if (up) {
+    render(`<p class="small muted">${T("你的 WhatsApp、客户名单和记录只存在这台电脑，别的 agent 看不到。", "Your WhatsApp, customer list and records stay on this computer. Other agents cannot see them.")} ${newTab}</p>
+      <iframe title="${title}" src="${e(src)}" allow="local-network-access; loopback-network" style="display:block;width:100%;height:calc(100vh - 150px);min-height:600px;border:1px solid var(--line);border-radius:var(--radius);background:#fff"></iframe>`);
     return;
   }
-  render(`<p class="small muted">只有管理员看得到这一页，只能在这台 Mac 上用。<a href="${e(src)}" target="_blank" rel="noopener">在新窗口打开</a></p>
-    <iframe title="Sapa WhatsApp 群发" src="${e(src)}" allow="local-network-access; loopback-network" style="display:block;width:100%;height:calc(100vh - 150px);min-height:600px;border:1px solid var(--line);border-radius:var(--radius);background:#fff"></iframe>`);
+  if (/Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    render(`<div class="card"><h1>${title}</h1><p>${T("群发要用电脑。请在你自己的 Mac 或 Windows 电脑打开这一页。", "Blasting needs a computer. Open this page on your own Mac or Windows PC.")}</p></div>`);
+    return;
+  }
+  const zip = (await signUrls(["files/sapa.zip"]))["files/sapa.zip"];
+  if (!/^#\/blast/.test(location.hash)) return;
+  const win = /Windows/i.test(navigator.userAgent);
+  const cmd = !zip ? "" : win
+    ? `$ProgressPreference='SilentlyContinue'; iwr "${zip}" -OutFile "$env:TEMP\\sapa.zip" -UseBasicParsing; mkdir "$HOME\\Sapa" -Force | Out-Null; tar.exe -xf "$env:TEMP\\sapa.zip" -C "$HOME\\Sapa"; powershell -ExecutionPolicy Bypass -File "$HOME\\Sapa\\install.ps1"`
+    : `curl -fsSL "${zip}" -o /tmp/sapa.zip && mkdir -p ~/Sapa && unzip -oq /tmp/sapa.zip -d ~/Sapa && bash ~/Sapa/install.sh`;
+  const app = win ? "PowerShell" : "Terminal", icon = win ? "Start Sapa" : "启动 Sapa";
+  render(`<div class="card"><h1>${title}</h1>
+    <p>${T("每个 agent 用自己的电脑、自己的 WhatsApp 和自己的客户名单，不会掺在一起。", "Each agent uses their own computer, WhatsApp and customer list. Nothing is shared.")}</p>
+    <h2>${T("装过了", "Already installed")}</h2>
+    <p>${T(`双击桌面上的「${icon}」，再按下面的按钮。`, `Double-click “${icon}” on your Desktop, then press the button below.`)}</p>
+    <p><button class="btn" id="again">${T("再试一次", "Try again")}</button></p>
+    <h2>${T("第一次用：安装（只做一次）", "First time: install (once only)")}</h2>
+    ${cmd ? `<ol><li>${T("按「复制安装指令」。", "Press “Copy install command”.")} <button class="btn ok sm" id="cmd">${T("复制安装指令", "Copy install command")}</button></li>
+      <li>${win ? T("按键盘的 Windows 键，打 PowerShell，按 Enter。", "Press the Windows key, type PowerShell, press Enter.") : T("按 ⌘ + 空格，打 Terminal，按 Enter。", "Press ⌘ + Space, type Terminal, press Enter.")}</li>
+      <li>${T(`在 ${app} 里贴上，按 Enter，等几分钟。`, `Paste it into ${app}, press Enter and wait a few minutes.`)}</li>
+      <li>${T("Sapa 打开后，到「WhatsApp」那一页，用手机扫 QR。", "When Sapa opens, go to its WhatsApp tab and scan the QR with your phone.")}</li></ol>`
+      : `<p>${T("安装文件暂时拿不到，请联系管理员。", "The installer is not available right now. Please contact the admin.")}</p>`}
+    <p class="small muted">${T("用 Chrome。如果 Chrome 问可不可以连接这台电脑上的程序，按「允许」。发送时电脑要开着，不要关掉 Sapa 的窗口。不要跟别人共用同一台电脑。", "Use Chrome, and press Allow if it asks to connect to apps on this computer. Keep the computer on and the Sapa window open while sending. Do not share one computer with another agent.")}</p>
+    <p class="small muted">${T("Sapa 不是 WhatsApp 官方的连接方式，号码有被限制或封号的风险。只发给愿意收到你讯息的客户。", "Sapa is not an official WhatsApp connection, so a number can be restricted or banned. Message only customers who agreed to hear from you.")} ${newTab}</p></div>`);
+  $("#again").onclick = route;
+  if (cmd) $("#cmd").onclick = ev => navigator.clipboard.writeText(cmd).then(() => { ev.target.textContent = T("已复制 ✓", "Copied ✓"); });
 }
 
 // ---------- admin: users ----------
