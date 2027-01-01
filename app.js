@@ -411,17 +411,16 @@ function txnHtml(r, lots) {
       <span class="small">${e(l.sales[0].d)} · ${(l.sf / 43560).toFixed(2)} ac${l.place ? ` · ${e(l.place)}` : ""}</span></button>`).join("")}
     <p class="small muted">${T("psf 以地的面积算；有建筑物的地会偏高。卖股份的已换算成整块地。", "psf is on land area, so lots with buildings look higher. Part-share sales are scaled to the whole lot.")}</p></div>` : ""];
 }
-// Purple pins: one per lot in txns.json; `on` = shown from the start
-async function txnPins(map, show, on) {
+// Purple pins: one per lot in txns.json
+async function txnPins(map, show) {
   const lots = await loadTxns();
   if (map !== listMap || !lots.length) return;
   const g = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 50, showCoverageOnHover: false, disableClusteringAtZoom: 16 }) : L.layerGroup();
   lots.forEach(l => g.addLayer(L.marker(l.pos, { title: `Lot ${l.lot}`, icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<span class="land-pin txn-pin">${txnTag(l)}</span>` }) })
     .on("click", () => show(L.latLng(l.pos)))));
-  map.layerBox.addOverlay(g, T("成交记录", "Past sales"));
-  if (on) g.addTo(map);
+  map.layerBox.addOverlay(g.addTo(map), T("成交记录", "Past sales"));
 }
-function lotOnClick(map, side) {   // side: the panel next to the map that shows the lot's info
+function lotOnClick(map, side, sales) {   // side: the panel next to the map that shows the lot's info; sales: add past sales (Land Deal only)
   let shape = null, sides = [], asked = 0;
   const tags = L.layerGroup().addTo(map);
   const drawTags = () => {   // ft on every side; a side too short on screen gets its label after zooming in
@@ -444,7 +443,7 @@ function lotOnClick(map, side) {   // side: the panel next to the map that shows
     if (n !== asked || map !== listMap) return;   // another spot was clicked, or the page was left
     side.innerHTML = lotHtml(r);
     side.scrollTop = 0;
-    loadTxns().then(lots => {
+    if (sales) loadTxns().then(lots => {
       if (n !== asked || map !== listMap) return;
       const [own, near] = txnHtml(r, lots);
       side.querySelector(".lotpop table")?.insertAdjacentHTML("afterend", own);   // right under the lot number
@@ -505,7 +504,6 @@ function viewLotMap() {
   listMap = L.map("lotmap", { scrollWheelZoom: true }).setView([3.05, 101.55], 11);   // listMap: route() removes it on leaving
   satLayers(listMap);
   const show = lotOnClick(listMap, $("#lside")), box = $("#lsr");
-  txnPins(listMap, show, true);
   $("#lsf").onsubmit = async ev => {
     ev.preventDefault();
     const map = listMap, q = $("#lsq").value;
@@ -569,8 +567,8 @@ async function viewLand() {
   $("#lback").onclick = () => one(false);
   if (map) {
     satLayers(map);
-    show = lotOnClick(map, $("#llot"));
-    txnPins(map, ll => { $("#ldeal").innerHTML = ""; one(true); show(ll); }, false);
+    show = lotOnClick(map, $("#llot"), true);
+    txnPins(map, ll => { $("#ldeal").innerHTML = ""; one(true); show(ll); });
     map.on("click", () => { $("#ldeal").innerHTML = ""; one(true); });   // any other spot: only its MyLot / iPlan info
     group = L.markerClusterGroup ? L.markerClusterGroup({ maxClusterRadius: 45, showCoverageOnHover: false, disableClusteringAtZoom: 15 }) : L.layerGroup();
     map.addLayer(group);
